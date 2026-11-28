@@ -55,7 +55,7 @@ fun PostDetail(state: AppState, postId: String, onAction: (Action) -> Unit) {
             contentPadding = PaddingValues(bottom = 36.dp)
         ) {
             itemsIndexed(state.posts, key = { _, post -> post.id }) { index, post ->
-                val isActive = index == listState.firstVisibleItemIndex || post.id == postId
+                val isActive = index == listState.firstVisibleItemIndex
                 PostItem(state, post, isActive, onAction)
                 Spacer(Modifier.height(16.dp))
                 HorizontalDivider(color = Color(0xFF1E1E1E), thickness = 0.8.dp)

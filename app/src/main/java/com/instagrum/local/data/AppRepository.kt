@@ -44,6 +44,20 @@ class AppRepository(private val context: Context) {
         state?.let { decorate(it, active) }
     }
 
+    suspend fun recover(): List<String> = withContext(Dispatchers.IO + NonCancellable) {
+        root.mkdirs()
+        val active = activeId()
+        val stores = buildList {
+            add(store(active))
+            if (active == "default") add(legacy)
+        }
+        stores.mapNotNull { candidate ->
+            val failure = runCatching { candidate.load() }.exceptionOrNull() ?: return@mapNotNull null
+            if (failure is UnsupportedSnapshotVersion) return@mapNotNull null
+            runCatching { candidate.quarantine() }.getOrNull()
+        }.map { it.name }
+    }
+
     suspend fun save(state: AppState) = withContext(Dispatchers.IO + NonCancellable) {
         val id = safe(state.activeAccountId)
         root.mkdirs()

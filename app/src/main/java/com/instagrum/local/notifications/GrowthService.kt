@@ -9,10 +9,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.instagrum.local.MainActivity
 import com.instagrum.local.R
 import com.instagrum.local.data.SimulatorRuntime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,7 +56,13 @@ class GrowthService : Service() {
             created.launch {
                 val runtime = SimulatorRuntime.get(applicationContext)
                 while (isActive) {
-                    runCatching { runtime.advanceWhileClosed() }
+                    try {
+                        runtime.advanceWhileClosed()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        Log.w("GrowthService", "Background catch-up failed", failure)
+                    }
                     delay(5_000)
                 }
             }

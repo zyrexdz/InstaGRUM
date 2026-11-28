@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.instagrum.local.model.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
@@ -176,7 +177,8 @@ private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit) {
     val currentTab by rememberUpdatedState(state.session.gridTab)
     LaunchedEffect(grid) {
         snapshotFlow { grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset }.distinctUntilChanged()
-            .collect { (index, offset) ->
+            .collectLatest { (index, offset) ->
+                delay(220)
                 onAction(Action.GridPosition(index, offset, currentTab))
             }
     }

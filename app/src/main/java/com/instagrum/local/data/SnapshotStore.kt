@@ -40,6 +40,16 @@ class SnapshotStore(private val directory: File) {
     }
 
     @Synchronized
+    fun quarantine(): File? {
+        val stamp = System.currentTimeMillis()
+        val parked = listOf(file, backup).filter { it.exists() }.mapNotNull { source ->
+            val broken = File(directory, "${source.nameWithoutExtension}.unreadable-$stamp.${source.extension}")
+            runCatching { source.renameTo(broken) }.getOrDefault(false).takeIf { it }?.let { broken }
+        }
+        return parked.firstOrNull()
+    }
+
+    @Synchronized
     fun save(state: AppState) {
         check(state.schemaVersion <= CURRENT)
         directory.mkdirs()

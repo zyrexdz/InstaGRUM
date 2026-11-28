@@ -7,8 +7,10 @@ import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import com.instagrum.local.model.Media
 import com.instagrum.local.model.MediaKind
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -60,7 +62,7 @@ object MediaStore {
                 }
                 val ext = if (rawMime.contains("webm")) "webm" else if (rawMime.contains("quicktime")) "mov" else "mp4"
                 val finalVideo = File(directory, "${UUID.randomUUID()}.$ext")
-                file.renameTo(finalVideo)
+                check(file.renameTo(finalVideo)) { "Imported video could not be stored." }
                 file = finalVideo
                 return@withContext Media(
                     path = Uri.fromFile(file).toString(),
@@ -85,7 +87,7 @@ object MediaStore {
                 else -> "jpg"
             }
             val renamed = File(directory, "${UUID.randomUUID()}.$ext")
-            file.renameTo(renamed)
+            check(file.renameTo(renamed)) { "Imported image could not be stored." }
             file = renamed
 
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -108,7 +110,11 @@ object MediaStore {
                         file.delete()
                         file = converted
                     }
-                } catch (_: Throwable) {}
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Throwable) {
+                    Log.w("MediaStore", "ImageDecoder could not read ${file.name}", failure)
+                }
             }
 
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
@@ -127,7 +133,11 @@ object MediaStore {
                             file = converted
                         }
                     }
-                } catch (_: Throwable) {}
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Throwable) {
+                    Log.w("MediaStore", "BitmapFactory could not read ${file.name}", failure)
+                }
             }
 
             require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Unsupported or damaged image." }
@@ -151,7 +161,11 @@ object MediaStore {
                         file.delete()
                         file = converted
                     }
-                } catch (_: Throwable) {}
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Throwable) {
+                    Log.w("MediaStore", "Could not convert ${file.name} to JPEG", failure)
+                }
             }
 
             Media(path = Uri.fromFile(file).toString(), kind = MediaKind.IMAGE)

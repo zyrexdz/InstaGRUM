@@ -58,20 +58,29 @@ class MainActivity : ComponentActivity() {
                                     deleteAccount = viewModel::deleteAccount
                                 )
                             )
-                            if (error != null) AlertDialog(
-                                onDismissRequest = {},
-                                title = { Text("Couldn't save changes") },
-                                text = { Text("$error\n\nActivity is paused until saving succeeds. Your last saved profile is preserved.") },
-                                confirmButton = { TextButton(onClick = viewModel::retry) { Text("Retry") } })
                         } else Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
                             if (error == null) CircularProgressIndicator() else Column(
                                 Modifier.padding(28.dp),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 Text("Couldn't open your local profile", style = MaterialTheme.typography.titleLarge)
-                                Text(error.orEmpty()); Button(onClick = viewModel::retry) { Text("Retry") }
+                                Text(error.orEmpty())
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(onClick = viewModel::retry) { Text("Retry") }
+                                    OutlinedButton(onClick = viewModel::startFresh) { Text("Start fresh") }
+                                }
+                                Text(
+                                    "Starting fresh keeps the unreadable file on this device under a new name instead of deleting it.",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
                             }
                         }
+                        if (value != null && error != null) AlertDialog(
+                            onDismissRequest = viewModel::dismissError,
+                            title = { Text("Couldn't save changes") },
+                            text = { Text("$error\n\nYour last saved profile is preserved. Try again, or keep using the app until storage is free.") },
+                            confirmButton = { TextButton(onClick = viewModel::retry) { Text("Retry") } },
+                            dismissButton = { TextButton(onClick = viewModel::dismissError) { Text("Later") } })
                     }
                 }
             }

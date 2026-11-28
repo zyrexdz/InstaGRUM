@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -90,12 +91,16 @@ class LocalNotifications(private val context: Context) {
     }
 
     fun scheduleBackground(enabled: Boolean) {
-        val manager = WorkManager.getInstance(context)
-        if (enabled) manager.enqueueUniquePeriodicWork(
-            "private-activity", ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<ActivityWorker>(15, TimeUnit.MINUTES).build()
-        )
-        else manager.cancelUniqueWork("private-activity")
+        try {
+            val manager = WorkManager.getInstance(context)
+            if (enabled) manager.enqueueUniquePeriodicWork(
+                "private-activity", ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequestBuilder<ActivityWorker>(15, TimeUnit.MINUTES).build()
+            )
+            else manager.cancelUniqueWork("private-activity")
+        } catch (failure: IllegalStateException) {
+            Log.w("LocalNotifications", "Background scheduling is unavailable; continuing without it", failure)
+        }
     }
 }
 

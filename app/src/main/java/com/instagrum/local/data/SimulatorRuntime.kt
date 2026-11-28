@@ -14,6 +14,9 @@ import java.util.UUID
 
 class SimulatorRuntime private constructor(context: Context) {
     companion object {
+
+        private const val MAX_CATCH_UP_SECONDS = 7 * 86_400.0
+
         @Volatile
         private var instance: SimulatorRuntime? = null
         fun get(context: Context): SimulatorRuntime = instance ?: synchronized(this) {
@@ -70,6 +73,38 @@ class SimulatorRuntime private constructor(context: Context) {
         } catch (failure: Exception) {
             mutableError.value = failure.message ?: "Your local profile could not be opened."
         }
+    }
+
+    suspend fun recover(): Boolean = mutex.withLock {
+        if (loaded) return@withLock false
+        val parked = try {
+            repository.recover()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            mutableError.value = failure.message ?: "Your local profile could not be reset."
+            return@withLock false
+        }
+        if (parked.isEmpty()) return@withLock false
+        val fresh = InitialState.create(System.currentTimeMillis())
+        try {
+            repository.save(fresh)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            mutableError.value = "The unreadable profile was set aside, but a new one could not be saved: " +
+                (failure.message ?: "storage is unavailable.")
+            return@withLock false
+        }
+        mutableState.value = fresh
+        loaded = true
+        mutableError.value = null
+        notifications.scheduleBackground(false)
+        true
+    }
+
+    fun clearError() {
+        if (loaded) mutableError.value = null
     }
 
     suspend fun dispatch(action: Action) {
@@ -149,37 +184,61 @@ class SimulatorRuntime private constructor(context: Context) {
 
     suspend fun advanceWhileClosed() {
         load()
-        mutex.withLock {
-            if (mutableError.value != null) return@withLock
-            val active = mutableState.value ?: return@withLock
-            val now = System.currentTimeMillis()
-            if (!foreground && active.profileCreated && active.settings.backgroundActivity) {
-                val after = catchUp(active, now)
-                if (after != active) save(active, after)
-            }
-            for (snapshot in repository.allStates()) {
-                if (snapshot.activeAccountId == active.activeAccountId) continue
-                if (!snapshot.profileCreated || !snapshot.settings.backgroundActivity) continue
-                val after = catchUp(snapshot, now)
-                if (after != snapshot) repository.save(after)
+        val active = mutex.withLock { mutableState.value } ?: return
+        if (mutex.withLock { mutableError.value != null }) return
+        val pending = buildList {
+            if (!foreground && active.profileCreated && active.settings.backgroundActivity) add(active)
+            repository.allStates().forEach { snapshot ->
+                if (snapshot.activeAccountId == active.activeAccountId) return@forEach
+                if (snapshot.profileCreated && snapshot.settings.backgroundActivity) add(snapshot)
             }
         }
+        commitCatchUp(active, pending)
     }
 
     suspend fun advanceBackground() {
         load()
+        val active = mutex.withLock { mutableState.value } ?: return
+        if (mutex.withLock { mutableError.value != null }) return
+        val pending = repository.allStates().ifEmpty { listOf(active) }.mapNotNull { snapshot ->
+            val isActive = snapshot.activeAccountId == active.activeAccountId
+            when {
+                foreground && isActive -> null
+                !snapshot.profileCreated || !snapshot.settings.backgroundActivity -> null
+                else -> if (isActive) active else snapshot
+            }
+        }
+        commitCatchUp(active, pending)
+    }
+
+    private suspend fun commitCatchUp(active: AppState, pending: List<AppState>) {
+        if (pending.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val ready = pending.map { it to catchUp(it, now) }
         mutex.withLock {
-            val active = mutableState.value ?: return@withLock
-            if (mutableError.value != null) return@withLock
-            val now = System.currentTimeMillis()
-            val stored = repository.allStates().ifEmpty { listOf(active) }
-            for (snapshot in stored) {
-                val isActive = snapshot.activeAccountId == active.activeAccountId
-                if ((foreground && isActive) || !snapshot.profileCreated || !snapshot.settings.backgroundActivity) continue
-                val before = if (isActive) active else snapshot
-                val after = catchUp(before, now)
-                if (after == before) continue
-                if (isActive) save(before, after) else repository.save(after)
+            for ((before, caught) in ready) {
+                val isActive = before.activeAccountId == active.activeAccountId
+                if (isActive) {
+                    val current = mutableState.value ?: continue
+                    val after = if (current.lastSimulationAt == before.lastSimulationAt) caught else catchUp(current, now)
+                    if (after == current) continue
+                    try {
+                        save(current, after)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        mutableError.value = failure.message ?: "Could not save activity."
+                    }
+                    continue
+                }
+                if (caught == before) continue
+                try {
+                    repository.save(caught)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    mutableError.value = failure.message ?: "Could not save activity."
+                }
             }
         }
     }
@@ -187,7 +246,7 @@ class SimulatorRuntime private constructor(context: Context) {
     private fun catchUp(state: AppState, now: Long): AppState {
         var result = state
         var simulatedAt = state.lastSimulationAt.coerceAtLeast(1L)
-        var remaining = ((now - simulatedAt) / 1000.0).coerceIn(0.0, 7 * 86_400.0)
+        var remaining = ((now - simulatedAt) / 1000.0).coerceIn(0.0, MAX_CATCH_UP_SECONDS)
         while (remaining > 0.0) {
             val chunk = remaining.coerceAtMost(3600.0)
             simulatedAt += (chunk * 1000).toLong()

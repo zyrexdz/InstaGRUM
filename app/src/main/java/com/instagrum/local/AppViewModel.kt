@@ -57,6 +57,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { runtime.retry() }
     }
 
+    fun startFresh() {
+        viewModelScope.launch { runtime.recover() }
+    }
+
+    fun dismissError() = runtime.clearError()
+
     fun setForeground(active: Boolean) = runtime.setForeground(active)
     fun openNotification(id: String) = dispatch(Action.OpenActivity(id))
 }
