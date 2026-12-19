@@ -86,15 +86,62 @@ class AppRepository(private val context: Context) {
     suspend fun importBackup(bytes: ByteArray): Int = withContext(Dispatchers.IO + NonCancellable) {
         val payload = backupJson.decodeFromString<BackupPayload>(bytes.toString(Charsets.UTF_8))
         require(payload.accounts.isNotEmpty()) { "That backup file contains no accounts." }
-        root.mkdirs()
-        payload.accounts.forEach { entry ->
-            val id = safe(entry.id)
-            store(id).save(entry.state.copy(activeAccountId = id, accounts = emptyList()))
+        require(payload.accounts.size <= MAX_ACCOUNTS_PER_BACKUP) {
+            "That backup file has more than $MAX_ACCOUNTS_PER_BACKUP accounts."
         }
-        val active = safe(payload.activeAccountId).takeIf { id -> payload.accounts.any { safe(it.id) == id } }
-            ?: safe(payload.accounts.first().id)
-        preferences.edit().putString("active", active).apply()
-        payload.accounts.size
+
+        val staged = payload.accounts.map { entry ->
+            val id = safe(entry.id)
+            id to entry.state.copy(activeAccountId = id, accounts = emptyList())
+        }
+
+        root.mkdirs()
+        val stagingRoot = File(root, ".import_staging_${System.nanoTime()}")
+        stagingRoot.mkdirs()
+        val previousRoot = File(root, ".import_previous_${System.nanoTime()}")
+        previousRoot.mkdirs()
+
+        val movedToPrevious = mutableListOf<Pair<File, File>>()
+        val installed = mutableListOf<File>()
+
+        try {
+            staged.forEach { (id, state) ->
+                SnapshotStore(File(stagingRoot, id)).save(state)
+            }
+
+            staged.forEach { (id, _) ->
+                val destination = File(root, id)
+                if (destination.exists()) {
+                    val saved = File(previousRoot, id)
+                    if (!destination.renameTo(saved)) {
+                        throw IllegalStateException("Could not stage existing account $id")
+                    }
+                    movedToPrevious.add(destination to saved)
+                }
+                val incoming = File(stagingRoot, id)
+                if (!incoming.renameTo(destination)) {
+                    throw IllegalStateException("Could not install restored account $id")
+                }
+                installed.add(destination)
+            }
+
+            val active = safe(payload.activeAccountId).takeIf { id -> staged.any { it.first == id } }
+                ?: staged.first().first
+            preferences.edit().putString("active", active).apply()
+            stagingRoot.deleteRecursively()
+            previousRoot.deleteRecursively()
+            staged.size
+        } catch (failure: Exception) {
+            installed.forEach { it.deleteRecursively() }
+            movedToPrevious.forEach { (original, saved) -> saved.renameTo(original) }
+            stagingRoot.deleteRecursively()
+            previousRoot.deleteRecursively()
+            throw failure
+        }
+    }
+
+    private companion object {
+        const val MAX_ACCOUNTS_PER_BACKUP = 50
     }
 
     suspend fun deleteAccount(id: String): AppState? = withContext(Dispatchers.IO + NonCancellable) {
