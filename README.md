@@ -1,5 +1,7 @@
 # InstaGRUM
 
+[![CI](https://github.com/zyrexdz/InstaGRUM/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/zyrexdz/InstaGRUM/actions/workflows/ci.yml)
+
 An offline Instagram simulator for Android. Post photos, reels and stories, go live, and watch a fake audience react to it in real time.
 
 There's no account, no server, and no internet permission in the manifest. Everything runs on your phone.
