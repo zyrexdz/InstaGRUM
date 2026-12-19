@@ -4,6 +4,12 @@ An offline Instagram simulator for Android. Post photos, reels and stories, go l
 
 There's no account, no server, and no internet permission in the manifest. Everything runs on your phone.
 
+<p align="center">
+  <img src="docs/post.png" width="260" alt="Post detail with likes and caption" />
+  <img src="docs/activity.png" width="260" alt="Activity feed" />
+  <img src="docs/comments.png" width="260" alt="Comments sheet" />
+</p>
+
 ## What it actually does
 
 Most fake-follower apps just make a number go up. This one models how reach works instead.
