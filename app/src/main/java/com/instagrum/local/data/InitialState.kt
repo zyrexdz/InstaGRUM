@@ -16,7 +16,14 @@ object InitialState {
             schemaVersion = 2,
             settings = state.settings.copy(backgroundActivity = true)
         ) else state
-        return if (base.profileCreated) base else base.copy(
+        // Never auto-launch media, camera, or live playback on a cold start.
+        // Keep drafts and ordinary settings navigation intact.
+        if (base.profileCreated) {
+            val session = base.session
+            val safe = if (session.screen == "settings") UiSession(screen = "settings") else UiSession()
+            return base.copy(session = safe, settings = base.settings.validated())
+        }
+        return base.copy(
             settings = GrowthPresets.settings(GrowthPreset.NORMAL, base.settings),
             session = UiSession(), activeLive = null,
         )

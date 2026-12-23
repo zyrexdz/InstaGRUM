@@ -43,6 +43,7 @@ fun PostDetail(state: AppState, postId: String, onAction: (Action) -> Unit) {
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = start)
 
+    val activeIndex by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex } }
     Scaffold(topBar = {
         ScreenHeader(
             "Posts",
@@ -55,7 +56,7 @@ fun PostDetail(state: AppState, postId: String, onAction: (Action) -> Unit) {
             contentPadding = PaddingValues(bottom = 36.dp)
         ) {
             itemsIndexed(state.posts, key = { _, post -> post.id }) { index, post ->
-                val isActive = index == listState.firstVisibleItemIndex || post.id == postId
+                val isActive = index == activeIndex && state.session.openPostId == postId
                 PostItem(state, post, isActive, onAction)
                 Spacer(Modifier.height(16.dp))
                 HorizontalDivider(color = Color(0xFF1E1E1E), thickness = 0.8.dp)
@@ -107,8 +108,8 @@ private fun PostItem(state: AppState, post: Post, active: Boolean, onAction: (Ac
             MediaContent(
                 post.media,
                 Modifier.fillMaxSize(),
-                playVideo = true,
-                paused = !active || comments || controls || fullScreen
+                playVideo = active && !fullScreen,
+                paused = comments || controls || insights
             )
             androidx.compose.animation.AnimatedVisibility(
                 showHeart,
@@ -259,15 +260,16 @@ private fun CommentsSheet(state: AppState, post: Post, onAction: (Action) -> Uni
     var input by rememberSaveable { mutableStateOf("") }
     var replyId by rememberSaveable { mutableStateOf<String?>(null) }
     var person by remember { mutableStateOf<FakePerson?>(null) }
-    val roots =
-        post.comments.filter { it.parentId == null || post.comments.none { parent -> parent.id == it.parentId } }
     val ordered = remember(post.comments) {
+        val ids = post.comments.mapTo(hashSetOf()) { it.id }
+        val children = post.comments.groupBy { it.parentId }
+        val roots = post.comments.filter { it.parentId !in ids }
         buildList<Pair<Comment, Int>> {
             val visited = mutableSetOf<String>()
             fun append(comment: Comment, depth: Int) {
                 if (!visited.add(comment.id)) return
                 add(comment to depth)
-                post.comments.filter { it.parentId == comment.id }.forEach { append(it, depth + 1) }
+                children[comment.id].orEmpty().forEach { append(it, depth + 1) }
             }
             roots.forEach { append(it, 0) }
         }

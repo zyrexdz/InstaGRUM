@@ -65,9 +65,14 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit) {
     fun back() {
         if (draft.stage == "editor") update(draft.copy(stage = "camera")) else onAction(Action.Navigate())
     }
-    BackHandler { if (!publishing) back() }
+    BackHandler {
+        if (publishing) publishing = false else back()
+    }
     LaunchedEffect(publishing) {
-        if (!publishing) return@LaunchedEffect
+        if (!publishing) {
+            shareProgress.snapTo(0f)
+            return@LaunchedEffect
+        }
         shareProgress.animateTo(1f, tween(850, easing = FastOutSlowInEasing))
 
         if (live) onAction(
@@ -287,16 +292,17 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit) {
                                     .background(if (live) Color.White else Color.White.copy(alpha = .96f))
                                     .testTag(if (live) "startLiveButton" else "shutter")
                                     .then(
-                                        if (story && !publishing) Modifier.pointerInput(Unit) {
+                                        if (story && !publishing) Modifier.pointerInput(story) {
                                             detectTapGestures(onPress = {
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                val start = System.currentTimeMillis()
-                                                recording = true
-                                                tryAwaitRelease()
-
-                                                if (System.currentTimeMillis() - start < 350) {
-                                                    recording = false; capture++
-                                                } else recording = false
+                                                val released = kotlinx.coroutines.withTimeoutOrNull(350L) {
+                                                    tryAwaitRelease()
+                                                }
+                                                if (released == true) capture++
+                                                if (released == null) {
+                                                    recording = true
+                                                    try { tryAwaitRelease() } finally { recording = false }
+                                                }
                                             })
                                         } else Modifier.clickable(enabled = !publishing) {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)

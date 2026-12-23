@@ -30,245 +30,320 @@ class SimulatorRuntime private constructor(context: Context) {
     private val notifications = LocalNotifications(context)
     private val mutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val actions = Channel<Action>(Channel.UNLIMITED)
+    private val writer = Mutex()
+    private val background = Mutex()
+    // A stop marker shares the FIFO with edits so a fast Home press cannot
+    // checkpoint the previous draft before pending actions have run.
+    private val actions = Channel<Action?>(128)
     private val mutableState = MutableStateFlow<AppState?>(null)
     val state = mutableState.asStateFlow()
     private val mutableError = MutableStateFlow<String?>(null)
     val error = mutableError.asStateFlow()
 
-    @Volatile
-    var foreground = false
+    @Volatile var foreground = false
         private set
-
-    @Volatile
-    private var wantsForeground = false
-    private var loaded = false
+    @Volatile private var wantsForeground = false
     private var lastForegroundTick = 0L
-    private var lastCheckpoint = 0L
+    private var generation = 0L
+    private data class Checkpoint(val job: Job, val delay: Long)
+    private var checkpoint: Checkpoint? = null
+    private var cleanup = false
+    private var dirty = false
 
     init {
-        scope.launch { for (action in actions) dispatch(action) }
-    }
-
-    fun enqueue(action: Action) {
-        actions.trySend(action)
-    }
-
-    suspend fun load() = mutex.withLock {
-        if (loaded) return@withLock
-        try {
-            val now = System.currentTimeMillis()
-            val saved = repository.load()
-            val value = InitialState.migrate(saved ?: InitialState.create(now))
-            if (saved == null || value != saved) repository.save(value)
-            mutableState.value = value
-            loaded = true
-            mutableError.value = null
-            notifications.scheduleBackground(value.profileCreated && value.settings.backgroundActivity)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            mutableError.value = failure.message ?: "Your local profile could not be opened."
+        scope.launch {
+            for (action in actions) {
+                if (action == null) flush() else dispatch(action)
+            }
         }
     }
 
-    suspend fun dispatch(action: Action) {
+    fun enqueue(action: Action) {
+        if (!actions.trySend(action).isSuccess) {
+            mutableError.value = "Too many pending actions. Please retry your last action."
+        }
+    }
+
+    private fun schedule(state: AppState) {
+        try {
+            notifications.scheduleBackground(state.profileCreated && state.settings.backgroundActivity)
+        } catch (failure: Exception) {
+            android.util.Log.w("InstaGRUM", "Background scheduling unavailable", failure)
+        }
+    }
+
+    suspend fun load() = withContext(Dispatchers.Default) {
+        mutex.withLock {
+            if (mutableState.value != null) return@withLock
+            try {
+                val saved = repository.load()
+                val value = InitialState.migrate(saved ?: InitialState.create(System.currentTimeMillis()))
+                if (saved == null) repository.save(value)
+                mutableState.value = value
+                mutableError.value = null
+                schedule(value)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                mutableError.value = failure.message ?: "Could not open your local profile."
+            }
+        }
+    }
+
+    // Accessed under mutex. Account changes take writer too, so an older checkpoint
+    // can never overwrite a restored profile, or recreate a deleted account.
+    private fun select(state: AppState) {
+        generation++
+        checkpoint?.job?.cancel()
+        checkpoint = null
+        cleanup = false
+        dirty = false
+        val selected = InitialState.migrate(state)
+        mutableState.value = selected
+        mutableError.value = null
+        lastForegroundTick = System.currentTimeMillis()
+        schedule(selected)
+    }
+
+    private fun changed(after: AppState, wait: Long) {
+        mutableState.value = after
+        dirty = true
+        val pending = checkpoint
+        if (pending != null && pending.delay <= wait) return
+        pending?.job?.cancel()
+        val job = scope.launch { delay(wait); flush() }
+        checkpoint = Checkpoint(job, wait)
+    }
+
+    suspend fun dispatch(action: Action) = withContext(Dispatchers.Default) {
         load()
         mutex.withLock {
             val before = mutableState.value ?: return@withLock
             try {
                 val now = System.currentTimeMillis()
-                if (action is Action.SwitchAccount) {
-                    repository.save(before)
-                    val switched = repository.switch(action.id) ?: return@withLock
-                    mutableState.value = switched.copy(lastSimulationAt = now)
-                    lastForegroundTick = now
+                if (action is Action.SwitchAccount || action == Action.CreateAccount) {
+                    writer.withLock {
+                        repository.save(before)
+                        val next = if (action is Action.SwitchAccount) repository.switch(action.id)
+                            ?: error("Account unavailable")
+                        else repository.create("account-${UUID.randomUUID()}", InitialState.create(now))
+                        select(next)
+                    }
+                    if (wantsForeground) resume()
                     return@withLock
                 }
-                if (action == Action.CreateAccount) {
-                    repository.save(before)
-                    val accountId = "account-${UUID.randomUUID()}"
-                    val created =
-                        repository.create(accountId, InitialState.create(now).copy(activeAccountId = accountId))
-                    mutableState.value = created
-                    lastForegroundTick = now
-                    return@withLock
-                }
+                val transient = action is Action.GridPosition || action is Action.StoryProgress ||
+                    action is Action.SaveDraft || action is Action.Navigate || action is Action.OpenPost
                 var after = if (action == Action.Refresh) {
-                    val elapsed = ((now - before.lastSimulationAt.coerceAtLeast(1L)) / 1000.0).coerceIn(1.0, 60.0)
-                    SimulationEngine.step(before, elapsed, now).copy(lastSimulationAt = now)
-                } else StateReducer.reduce(before, action, now, UUID.randomUUID().toString())
-                if (action is Action.SaveSettings || action is Action.ChooseGrowth || action is Action.CompleteProfile) after =
-                    after.copy(lastSimulationAt = System.currentTimeMillis())
+                    SimulationEngine.step(before, 1.0, now)
+                } else StateReducer.reduce(before, action, now, if (transient) "" else UUID.randomUUID().toString())
+                if (action is Action.SaveSettings || action is Action.ChooseGrowth || action is Action.CompleteProfile) {
+                    after = after.copy(lastSimulationAt = now)
+                }
                 if (action is Action.CompleteProfile || action is Action.EditProfile) after = after.copy(
                     accounts = after.accounts.filterNot { it.id == after.activeAccountId } + AccountSummary(
-                        after.activeAccountId,
-                        after.profile.username,
-                        after.profile.displayName,
-                        after.profile.avatar,
-                        after.profile.avatarArtwork
+                        after.activeAccountId, after.profile.username, after.profile.displayName,
+                        after.profile.avatar, after.profile.avatarArtwork
                     )
                 )
-                if (action is Action.GridPosition || action is Action.StoryProgress || action is Action.SaveDraft) mutableState.value =
-                    after
-                else save(before, after)
-
-                if (action is Action.DeletePost || action is Action.DeleteStory || action is Action.EditProfile) {
-                    runCatching { repository.collectUnusedMedia(appContext) }
+                if (after == before) return@withLock
+                if (action is Action.DeletePost || action is Action.DeleteStory || action is Action.EditProfile) cleanup = true
+                // Scroll and playback progress are session-only. Do not serialize
+                // the entire account just to remember a photo or a scroll offset.
+                if (action is Action.GridPosition || action is Action.StoryProgress || action is Action.OpenPost) {
+                    mutableState.value = after
+                } else changed(after, if (transient) 600L else 100L)
+                if (before.settings.backgroundActivity != after.settings.backgroundActivity || action is Action.CompleteProfile) {
+                    schedule(after)
                 }
-                if (before.settings.backgroundActivity != after.settings.backgroundActivity || action is Action.CompleteProfile) notifications.scheduleBackground(
-                    after.profileCreated && after.settings.backgroundActivity
-                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                mutableError.value = failure.message ?: "Could not save changes."
+                mutableError.value = failure.message ?: "Could not apply changes."
             }
         }
     }
 
-    suspend fun tick() {
-        load()
-        mutex.withLock {
-            val before = mutableState.value ?: return@withLock
-            if (!foreground || mutableError.value != null) return@withLock
-            val now = System.currentTimeMillis()
-            val seconds = ((now - lastForegroundTick) / 1000.0).coerceIn(0.0, 2.0)
-            lastForegroundTick = now
+    suspend fun tick() = withContext(Dispatchers.Default) {
+        try {
+            mutex.withLock {
+                val before = state.value ?: return@withLock
+                if (!foreground || error.value != null) return@withLock
+                val now = System.currentTimeMillis()
+                val seconds = ((now - lastForegroundTick) / 1000.0).coerceIn(0.0, 2.0)
+                lastForegroundTick = now
+                if (!before.profileCreated || before.settings.paused || before.settings.frozen) return@withLock
+                val next = SimulationEngine.step(before, seconds, now).copy(lastSimulationAt = now)
+                changed(next, 10_000)
+                if (next.activity !== before.activity) notifyActivity(before, next)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            mutableError.value = failure.message ?: "Simulation paused."
+        }
+    }
+
+    private fun notifyActivity(before: AppState, after: AppState) {
+        if (!after.settings.notificationsEnabled) return
+        scope.launch(Dispatchers.IO) {
             try {
-                val after = SimulationEngine.step(before, seconds, now).copy(lastSimulationAt = now)
-                if (after.activity != before.activity || now - lastCheckpoint >= 1500) save(before, after)
-                else mutableState.value = after
-            } catch (cancelled: CancellationException) {
-                throw cancelled
+                notifications.deliver(before, after)
             } catch (failure: Exception) {
-                mutableError.value = failure.message ?: "Could not save activity."
+                android.util.Log.w("InstaGRUM", "Notification unavailable", failure)
             }
         }
     }
 
-    suspend fun advanceWhileClosed() {
-        load()
-        mutex.withLock {
-            if (mutableError.value != null) return@withLock
-            val active = mutableState.value ?: return@withLock
-            val now = System.currentTimeMillis()
-            if (!foreground && active.profileCreated && active.settings.backgroundActivity) {
-                val after = catchUp(active, now)
-                if (after != active) save(active, after)
+    suspend fun advanceWhileClosed() = advanceBackground()
+
+    suspend fun advanceBackground() = advance(includeInactive = true)
+
+    private suspend fun advance(includeInactive: Boolean) = withContext(Dispatchers.Default) {
+        background.withLock {
+            load()
+            val target = System.currentTimeMillis()
+            val epoch = mutex.withLock { generation }
+            val initial = state.value ?: return@withLock
+            if (error.value != null) return@withLock
+            // Expensive work never owns the action lock. Only commit a slice if
+            // no user or lifecycle action has superseded its input.
+            while (isActive && !foreground) {
+                val before = state.value ?: break
+                if (before.lastSimulationAt >= target || !before.profileCreated ||
+                    !before.settings.backgroundActivity || before.settings.paused || before.settings.frozen) break
+                val after = SimulationEngine.catchUpSlice(before, target)
+                mutex.withLock {
+                    if (generation != epoch || foreground || error.value != null) return@withContext
+                    if (state.value === before) changed(after, 10_000)
+                }
+                yield()
             }
-            for (snapshot in repository.allStates()) {
-                if (snapshot.activeAccountId == active.activeAccountId) continue
-                if (!snapshot.profileCreated || !snapshot.settings.backgroundActivity) continue
-                val after = catchUp(snapshot, now)
-                if (after != snapshot) repository.save(after)
+            val current = state.value ?: return@withLock
+            if (current.engine !== initial.engine && current.activeAccountId == initial.activeAccountId) {
+                flush()
+                if (current.activity !== initial.activity) notifyActivity(initial, current)
+            }
+            if (!includeInactive) return@withLock
+            for (id in repository.ids()) {
+                if (id == initial.activeAccountId) continue
+                val snapshot = writer.withLock { repository.read(id) } ?: continue
+                if (!snapshot.profileCreated || !snapshot.settings.backgroundActivity ||
+                    snapshot.settings.paused || snapshot.settings.frozen) continue
+                var next = snapshot
+                while (next.lastSimulationAt < target) {
+                    next = SimulationEngine.catchUpSlice(next, target)
+                    yield()
+                }
+                if (next !== snapshot) mutex.withLock {
+                    if (generation != epoch || state.value?.activeAccountId == id) return@withContext
+                    writer.withLock { repository.save(next) }
+                }
             }
         }
     }
 
-    suspend fun advanceBackground() {
-        load()
-        mutex.withLock {
-            val active = mutableState.value ?: return@withLock
-            if (mutableError.value != null) return@withLock
-            val now = System.currentTimeMillis()
-            val stored = repository.allStates().ifEmpty { listOf(active) }
-            for (snapshot in stored) {
-                val isActive = snapshot.activeAccountId == active.activeAccountId
-                if ((foreground && isActive) || !snapshot.profileCreated || !snapshot.settings.backgroundActivity) continue
-                val before = if (isActive) active else snapshot
-                val after = catchUp(before, now)
-                if (after == before) continue
-                if (isActive) save(before, after) else repository.save(after)
-            }
+    private suspend fun advanceSafely() {
+        try {
+            advance(includeInactive = false)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            android.util.Log.w("InstaGRUM", "Could not finish background activity", failure)
         }
-    }
-
-    private fun catchUp(state: AppState, now: Long): AppState {
-        var result = state
-        var simulatedAt = state.lastSimulationAt.coerceAtLeast(1L)
-        var remaining = ((now - simulatedAt) / 1000.0).coerceIn(0.0, 7 * 86_400.0)
-        while (remaining > 0.0) {
-            val chunk = remaining.coerceAtMost(3600.0)
-            simulatedAt += (chunk * 1000).toLong()
-            result = SimulationEngine.step(result, chunk, simulatedAt)
-            remaining -= chunk
-        }
-        return result.copy(lastSimulationAt = now)
     }
 
     fun setForeground(active: Boolean) {
         wantsForeground = active
-        if (active) scope.launch {
-            advanceBackground()
-            if (wantsForeground) {
-                lastForegroundTick = System.currentTimeMillis(); foreground = true
-            }
-        } else {
+        if (!active) {
             foreground = false
-            scope.launch { flush() }
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { actions.send(null) }
+        } else resume()
+    }
+
+    private fun resume() {
+        foreground = false
+        scope.launch {
+            advanceSafely()
+            mutex.withLock {
+                lastForegroundTick = System.currentTimeMillis()
+                foreground = wantsForeground
+            }
         }
     }
 
-    suspend fun exportBackup(): ByteArray {
+    suspend fun exportBackup(output: java.io.OutputStream) {
         load()
-        return mutex.withLock {
-            mutableState.value?.let { repository.save(it) }
-            repository.exportBackup()
-        }
+        flush()
+        check(error.value == null) { "Cannot export until local storage is available." }
+        writer.withLock { repository.exportBackup(output) }
     }
 
-    suspend fun importBackup(bytes: ByteArray): Int {
+    suspend fun importBackup(input: java.io.InputStream): Int {
         load()
         return mutex.withLock {
-            val restored = repository.importBackup(bytes)
-            val now = System.currentTimeMillis()
-            mutableState.value = repository.load()?.copy(lastSimulationAt = now)
-            lastForegroundTick = now
-            mutableError.value = null
-            restored
+            writer.withLock {
+                val restored = repository.importBackup(input)
+                select(checkNotNull(repository.load()).copy(lastSimulationAt = System.currentTimeMillis()))
+                restored
+            }
         }
     }
 
     suspend fun deleteActiveAccount() {
         load()
-        mutex.withLock {
-            val current = mutableState.value ?: return@withLock
-            val next = repository.deleteAccount(current.activeAccountId) ?: return@withLock
-            val now = System.currentTimeMillis()
-            mutableState.value = next.copy(lastSimulationAt = now)
-            lastForegroundTick = now
+        try {
+            mutex.withLock {
+                val current = state.value ?: return@withLock
+                writer.withLock { repository.deleteAccount(current.activeAccountId)?.let(::select) }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            mutableError.value = failure.message ?: "Could not remove account."
         }
     }
 
     suspend fun retry() {
-        if (!loaded) load() else mutex.withLock {
-            mutableState.value?.let {
+        if (state.value == null) load() else flush(force = true)
+    }
+
+    suspend fun flush(force: Boolean = false) = withContext(Dispatchers.Default + NonCancellable) {
+        // Reserve the writer in state order; release the state lock before disk I/O.
+        val snapshot = mutex.withLock {
+            checkpoint?.job?.cancel()
+            checkpoint = null
+            val value = state.value ?: return@withContext
+            if (!dirty && !force) return@withContext
+            writer.lock()
+            dirty = false
+            val collect = cleanup
+            cleanup = false
+            Triple(value.copy(lastSavedAt = System.currentTimeMillis()), generation, collect)
+        }
+        val (value, epoch, collect) = snapshot
+        val failure = try {
+            repository.save(value)
+            if (collect) {
                 try {
-                    repository.save(it); mutableError.value = null
-                } catch (failure: Exception) {
-                    mutableError.value = failure.message
+                    repository.collectUnusedMedia(appContext)
+                } catch (e: Exception) {
+                    android.util.Log.w("InstaGRUM", "Media cleanup skipped", e)
                 }
             }
+            null
+        } catch (e: Exception) {
+            e
+        } finally {
+            writer.unlock()
         }
-    }
-
-    suspend fun flush() = mutex.withLock {
-        mutableState.value?.let {
-            try {
-                repository.save(it); lastCheckpoint = System.currentTimeMillis()
-            } catch (failure: Exception) {
-                mutableError.value = failure.message
+        mutex.withLock {
+            if (generation == epoch) {
+                if (failure != null) {
+                    dirty = true
+                    mutableError.value = failure.message ?: "Could not save changes."
+                } else if (force) mutableError.value = null
             }
         }
-    }
-
-    private suspend fun save(before: AppState, after: AppState) {
-        val saved = after.copy(lastSavedAt = System.currentTimeMillis())
-        mutableState.value = saved
-        repository.save(saved)
-        lastCheckpoint = saved.lastSavedAt
-        mutableError.value = null
-        notifications.deliver(before, saved)
     }
 }

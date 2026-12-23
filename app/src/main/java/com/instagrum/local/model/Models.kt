@@ -63,6 +63,7 @@ data class Post(
     val viralUntil: Double = 0.0,
     val publishedAtSimulation: Double = 0.0,
     val sampledLikers: List<FakePerson> = emptyList(),
+    @Serializable(with = RecentIds::class)
     val likerIds: Set<String> = emptySet(),
 )
 
@@ -159,6 +160,7 @@ data class EngineState(
     val phaseUntil: Double = 0.0,
     val phaseMultiplier: Double = 1.0,
     val nextActor: Int = 0,
+    @Serializable(with = RecentIds::class)
     val followerIds: Set<String> = emptySet(),
 )
 

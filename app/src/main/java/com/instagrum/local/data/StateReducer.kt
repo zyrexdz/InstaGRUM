@@ -26,7 +26,9 @@ object StateReducer {
         return when (action) {
             is Action.SwitchAccount, Action.CreateAccount -> s
             is Action.CompleteProfile -> {
-                val base = if (action.keepContent) s else InitialState.create(now)
+                val base = if (action.keepContent) s else InitialState.create(now).copy(
+                    activeAccountId = s.activeAccountId, accounts = s.accounts
+                )
                 base.copy(
                     profile = action.profile.copy(
                         username = action.profile.username.trim().lowercase()
@@ -188,6 +190,8 @@ object StateReducer {
                 posts = s.posts.filterNot { it.id == action.id },
                 engine = s.engine.copy(
                     events = s.engine.events.filterNot { it.postId == action.id },
+                    pending = s.engine.pending.filterNot { it.postId == action.id },
+                    clocks = s.engine.clocks.filterKeys { !it.endsWith(":${action.id}") },
                     carry = s.engine.carry.filterKeys { !it.startsWith("${action.id}:") }),
                 session = s.session.copy(openPostId = null)
             )
@@ -224,6 +228,10 @@ object StateReducer {
 
             is Action.DeleteStory -> s.copy(
                 stories = s.stories.filterNot { it.id == action.id },
+                engine = s.engine.copy(
+                    pending = s.engine.pending.filterNot { it.storyId == action.id },
+                    clocks = s.engine.clocks.filterKeys { !it.endsWith(":${action.id}") }
+                ),
                 session = s.session.copy(openStoryId = null)
             )
 

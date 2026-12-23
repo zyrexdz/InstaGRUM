@@ -10,6 +10,10 @@ class BootReceiver : BroadcastReceiver() {
         val enabled = context
             .getSharedPreferences("growth_service", Context.MODE_PRIVATE)
             .getBoolean("enabled", false)
-        if (enabled) GrowthService.start(context)
+        if (enabled) try {
+            GrowthService.start(context)
+        } catch (failure: IllegalStateException) {
+            android.util.Log.w("InstaGRUM", "Background start restricted", failure)
+        }
     }
 }

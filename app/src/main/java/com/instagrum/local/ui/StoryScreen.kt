@@ -23,7 +23,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -160,7 +161,7 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var foreground by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     val current = state.session.openStoryId == storyId
-    val paused = held || drag != 0f || insights || moreOptions || editingReply || reply.isNotBlank() || !foreground || !current
+    val paused = held || drag != 0f || insights || moreOptions || editingReply || !foreground || !current
     val threshold = with(LocalDensity.current) { 85.dp.toPx() }
     val scale by animateFloatAsState(
         if (drag > 0) (1f - drag / (threshold * 8)).coerceIn(.86f, 1f) else 1f,
@@ -181,7 +182,9 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    BackHandler { onAction(Action.OpenStory(null)) }
+    BackHandler(enabled = current) {
+        if (editingReply) editingReply = false else onAction(Action.OpenStory(null))
+    }
     LaunchedEffect(storyId, paused) {
         if (paused) {
             if (current) dispatch(Action.StoryProgress(progress)); return@LaunchedEffect
@@ -208,7 +211,7 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
                     .graphicsLayer { scaleX = scale; scaleY = scale; translationY = drag.coerceAtLeast(0f) * .25f }
                     .clip(RoundedCornerShape(12.dp))
             ) {
-                MediaContent(story.media, Modifier.fillMaxSize(), playVideo = true, paused = paused, controls = false)
+                MediaContent(story.media, Modifier.fillMaxSize(), playVideo = current, paused = paused, controls = false)
                 StoryDecoration(story.overlay, Modifier.fillMaxSize())
                 Box(
                     Modifier.fillMaxSize().background(
@@ -306,6 +309,8 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
             }
 
             if (editingReply) {
+                val focus = remember { FocusRequester() }
+                LaunchedEffect(focus) { focus.requestFocus() }
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -318,7 +323,7 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
                         modifier = Modifier
                             .weight(1f)
                             .testTag("storyReply")
-                            .onFocusChanged { editingReply = it.isFocused },
+                            .focusRequester(focus),
                         placeholder = { Text("Say something...", color = Color.White.copy(alpha = 0.5f), fontSize = 14.sp) },
                         maxLines = 2,
                         shape = RoundedCornerShape(24.dp),
@@ -485,7 +490,7 @@ fun StoryInsightsPanel(state: AppState, initialId: String, onAction: (Action) ->
     val viewerCount = story.views.coerceAtLeast(story.viewers.size.coerceAtLeast(1).toLong())
     val displayedViewers = remember(story.viewers, story.views) {
         if (story.viewers.isNotEmpty()) {
-            story.viewers
+            story.viewers.distinctBy { it.person.id }
         } else {
             listOf(
                 StoryVisit(

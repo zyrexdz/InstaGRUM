@@ -114,6 +114,7 @@ fun CameraCapture(
             DisposableEffect(owner, front) {
                 var disposed = false
                 var provider: ProcessCameraProvider? = null
+                var removeZoomObserver: (() -> Unit)? = null
                 val future = ProcessCameraProvider.getInstance(context)
                 future.addListener({
                     if (!disposed) try {
@@ -144,19 +145,21 @@ fun CameraCapture(
                             c
                         }
                         cameraInstance = cam
-                        cam.cameraInfo.zoomState.observe(owner) { state ->
-                            if (state != null) {
-                                minZoom = state.minZoomRatio
-                                maxZoom = state.maxZoomRatio.coerceAtMost(8f)
-                                zoomRatio = state.zoomRatio
-                            }
+                        val zoom = cam.cameraInfo.zoomState
+                        val observer = androidx.lifecycle.Observer<androidx.camera.core.ZoomState> { state ->
+                            minZoom = state.minZoomRatio
+                            maxZoom = state.maxZoomRatio.coerceAtMost(8f)
+                            zoomRatio = state.zoomRatio
                         }
+                        zoom.observe(owner, observer)
+                        removeZoomObserver = { zoom.removeObserver(observer) }
                         capture = photo; problem = null
                     } catch (_: Exception) {
                         problem = "Camera unavailable. You can still choose media from your device."
                     }
                 }, ContextCompat.getMainExecutor(context))
                 onDispose {
+                    removeZoomObserver?.invoke()
                     disposed = true; session?.stop(); session = null
                     provider?.unbindAll(); capture = null; movie = null; cameraInstance = null
                 }
@@ -227,14 +230,11 @@ fun CameraCapture(
         }
         val folder = File(context.filesDir, "media").apply { mkdirs() }
         val file = File(folder, "${UUID.randomUUID()}.mp4")
-        val pending = video.output.prepareRecording(context, FileOutputOptions.Builder(file).build())
-
-        if (ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
-        ) pending.withAudioEnabled()
         session = try {
+            val pending = video.output.prepareRecording(context, FileOutputOptions.Builder(file).build())
+
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED) pending.withAudioEnabled()
             pending.start(ContextCompat.getMainExecutor(context)) { event ->
                 when (event) {
                     is VideoRecordEvent.Status -> progress(

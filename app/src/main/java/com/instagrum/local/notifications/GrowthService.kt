@@ -45,6 +45,7 @@ class GrowthService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            getSharedPreferences("growth_service", MODE_PRIVATE).edit().putBoolean("enabled", false).apply()
             stopSelf(); return START_NOT_STICKY
         }
         startForeground(ID, buildNotification())
@@ -54,7 +55,13 @@ class GrowthService : Service() {
             created.launch {
                 val runtime = SimulatorRuntime.get(applicationContext)
                 while (isActive) {
-                    runCatching { runtime.advanceWhileClosed() }
+                    try {
+                        runtime.advanceWhileClosed()
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        android.util.Log.w("InstaGRUM", "Background growth skipped", failure)
+                    }
                     delay(5_000)
                 }
             }

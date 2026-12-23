@@ -22,6 +22,33 @@ object SimulationEngine {
         return result
     }
 
+    // Batch older traffic but preserve fine steps for fresh posts and live sessions.
+    internal fun catchUpSlice(state: AppState, target: Long): AppState {
+        val start = state.lastSimulationAt.coerceIn((target - 7 * 86_400_000L).coerceAtLeast(0), target)
+        if (!state.profileCreated || state.settings.paused || state.settings.frozen ||
+            !state.settings.backgroundActivity || start == target) return state.copy(lastSimulationAt = target)
+        val speed = state.settings.speed.coerceIn(1, 100)
+        val age = state.posts.maxOfOrNull { it.publishedAtSimulation }?.let { state.engine.elapsedSeconds - it }
+        val quantum = when {
+            state.activeLive != null -> 5L
+            age != null && age < 120 -> 1L
+            age != null && age < 1800 -> 15L
+            target - start < 60_000 -> speed.toLong()
+            target - start < 900_000 -> 15L * speed
+            target - start > 86_400_000 -> 600L * speed
+            else -> 60L * speed
+        }
+        var cursor = start
+        var result = state
+        repeat(6) {
+            val end = minOf(cursor + quantum * 1000 / speed, target)
+            result = tick(result, (end - cursor) * speed / 1000.0, end)
+            cursor = end
+            if (cursor == target) return result.copy(lastSimulationAt = cursor)
+        }
+        return result.copy(lastSimulationAt = cursor)
+    }
+
     fun viralMultiplier(event: ViralEvent, time: Double): Double {
         val progress = (time - event.startedAt) / event.durationSeconds.coerceAtLeast(1.0)
         if (progress !in 0.0..1.0) return 1.0
@@ -38,9 +65,11 @@ object SimulationEngine {
         val elapsed = s.engine.elapsedSeconds + dt
         var nextActor = s.engine.nextActor
         fun person(): FakePerson {
-            val returning = s.people.filter { it.id != "self" }
-            return if (returning.isNotEmpty() && rng.next() < .08) returning[rng.int(returning.size)]
-            else CommentGenerator.person(nextActor++.mod(2_000_000) + 100)
+            if (s.people.isNotEmpty() && rng.next() < .08) {
+                val returning = s.people[rng.int(s.people.size)]
+                if (returning.id != "self") return returning
+            }
+            return CommentGenerator.person(nextActor++.mod(2_000_000) + 100)
         }
 
         var phaseUntil = s.engine.phaseUntil
@@ -109,10 +138,10 @@ object SimulationEngine {
             cooldown = elapsed + 600
         }
         var pending = s.engine.pending.toMutableList()
-        var activity = s.activity
+        val fresh = mutableListOf<SocialActivity>()
         var followers = s.profile.followers
         var visits = s.profile.visits
-        var people = s.people
+        val people by lazy(LazyThreadSafetyMode.NONE) { s.people.associateByTo(linkedMapOf()) { it.id } }
         val followerIds = s.engine.followerIds.toMutableSet()
         fun addActivity(
             kind: InteractionKind,
@@ -122,10 +151,10 @@ object SimulationEngine {
             storyId: String? = null,
             text: String = ""
         ) {
-            activity = (listOf(SocialActivity(id, kind, actor, now, postId, storyId, text)) + activity).take(250)
-            val existing = people.find { it.id == actor.id }
+            fresh += SocialActivity(id, kind, actor, now, postId, storyId, text)
+            val existing = people.remove(actor.id)
             val updated = (existing ?: actor).copy(followsYou = actor.id in followerIds)
-            people = (people.filterNot { it.id == actor.id } + updated).takeLast(400)
+            people[actor.id] = updated
         }
 
         fun schedule(kind: InteractionKind, actor: FakePerson, postId: String? = null, storyId: String? = null) {
@@ -146,6 +175,12 @@ object SimulationEngine {
             )
         }
 
+        val pendingLikes = hashSetOf<Pair<String?, String>>()
+        val pendingFollows = hashSetOf<String>()
+        pending.forEach {
+            if (it.kind == InteractionKind.LIKE) pendingLikes.add(it.postId to it.person.id)
+            if (it.kind == InteractionKind.FOLLOW) pendingFollows.add(it.person.id)
+        }
         val posts = s.posts.map { post ->
             if (post.frozen) return@map post
             val age = (elapsed - post.publishedAtSimulation).coerceAtLeast(0.0)
@@ -177,14 +212,14 @@ object SimulationEngine {
             val namedViews = count.coerceAtMost(60)
             repeat(namedViews) {
                 val actor = person()
-                if (rng.next() < e.likeRate * e.multiplier && actor.id !in post.likerIds && pending.none { p -> p.postId == post.id && p.person.id == actor.id && p.kind == InteractionKind.LIKE }) schedule(
+                if (rng.next() < e.likeRate * e.multiplier && actor.id !in post.likerIds && pendingLikes.add(post.id to actor.id)) schedule(
                     InteractionKind.LIKE,
                     actor,
                     postId = post.id
                 )
                 if (rng.next() < commentRate) schedule(InteractionKind.COMMENT, actor, postId = post.id)
                 if (rng.next() < e.visitRate) visits = visits.plusStat(1)
-                if (rng.next() < followChance && actor.id !in followerIds && pending.none { it.kind == InteractionKind.FOLLOW && it.person.id == actor.id }) schedule(
+                if (rng.next() < followChance && actor.id !in followerIds && pendingFollows.add(actor.id)) schedule(
                     InteractionKind.FOLLOW,
                     actor
                 )
@@ -291,6 +326,7 @@ object SimulationEngine {
         ) { schedule(InteractionKind.FOLLOW, person()) }
         val due = pending.filter { it.due <= elapsed }
         pending = pending.filter { it.due > elapsed }.toMutableList()
+        val changedLikers = mutableMapOf<Int, MutableSet<String>>()
         for (item in due) {
             val pIndex = posts.indexOfFirst { it.id == item.postId }
             val tIndex = stories.indexOfFirst { it.id == item.storyId }
@@ -299,11 +335,10 @@ object SimulationEngine {
                     if (pIndex < 0 || posts[pIndex].frozen) continue
                     val p = posts[pIndex]
                     if (item.kind == InteractionKind.LIKE) {
-                        if (item.person.id in p.likerIds) continue
+                        if (!changedLikers.getOrPut(pIndex) { p.likerIds.toMutableSet() }.add(item.person.id)) continue
                         posts[pIndex] = p.copy(
-                            likerIds = p.likerIds + item.person.id,
                             likes = p.likes.plusStat(1),
-                            sampledLikers = (listOf(item.person) + p.sampledLikers).distinctBy { it.id }.take(180)
+                            sampledLikers = listOf(item.person) + p.sampledLikers.take(179)
                         )
                         addActivity(
                             item.kind,
@@ -355,6 +390,7 @@ object SimulationEngine {
                 InteractionKind.STORY_REACTION -> Unit
             }
         }
+        changedLikers.forEach { (index, ids) -> posts[index] = posts[index].copy(likerIds = ids.recent()) }
         var history = s.liveHistory
         if (live != null) {
             val previousFollowers = live.gainedFollowers.map { it.id }.toSet()
@@ -377,8 +413,8 @@ object SimulationEngine {
             profile = s.profile.copy(followers = followers, visits = visits),
             posts = posts,
             stories = stories,
-            people = people,
-            activity = activity,
+            people = if (fresh.isEmpty()) s.people else people.values.toList().takeLast(400),
+            activity = if (fresh.isEmpty()) s.activity else (fresh.asReversed() + s.activity).take(250),
             activeLive = live,
             liveHistory = history,
             events = events,
@@ -388,7 +424,7 @@ object SimulationEngine {
                 clocks = timing.clocks,
                 pending = pending,
                 nextActor = nextActor,
-                followerIds = followerIds,
+                followerIds = followerIds.recent(),
                 phaseMultiplier = phase,
                 phaseUntil = phaseUntil,
                 events = viral,

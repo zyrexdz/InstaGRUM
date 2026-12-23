@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.instagrum.local.model.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 
 @Composable
 fun InstaApp(state: AppState, onAction: (Action) -> Unit, backup: BackupActions? = null) {
@@ -162,7 +163,7 @@ private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit) {
     var peopleSheet by rememberSaveable { mutableStateOf<String?>(null) }
     var accountsOpen by rememberSaveable { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
-    LaunchedEffect(refreshing, state.lastSavedAt) {
+    LaunchedEffect(refreshing) {
         if (refreshing) {
             delay(450)
             refreshing = false
@@ -175,7 +176,9 @@ private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit) {
     val grid = rememberLazyGridState(state.session.gridIndex, state.session.gridOffset)
     val currentTab by rememberUpdatedState(state.session.gridTab)
     LaunchedEffect(grid) {
-        snapshotFlow { grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset }.distinctUntilChanged()
+        snapshotFlow {
+            if (grid.isScrollInProgress) null else grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset
+        }.filterNotNull().distinctUntilChanged()
             .collect { (index, offset) ->
                 onAction(Action.GridPosition(index, offset, currentTab))
             }

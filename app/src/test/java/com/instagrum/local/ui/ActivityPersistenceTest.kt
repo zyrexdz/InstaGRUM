@@ -53,6 +53,7 @@ class ActivityPersistenceTest {
         await { store.load()?.session?.screen == "settings" && store.load()?.profile?.username == "reopen.local" && store.load()?.draft?.caption == "draft survives closing" }
         controller.pause().stop().destroy()
 
+        com.instagrum.local.data.SimulatorRuntime.releaseForTests()
         val nextController = Robolectric.buildActivity(MainActivity::class.java).setup()
         val second = ViewModelProvider(nextController.get())[AppViewModel::class.java]
         await { second.state.value != null }

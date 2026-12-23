@@ -7,7 +7,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
+import java.io.InputStream
+import java.io.OutputStream
 import kotlinx.serialization.json.Json
 import java.io.File
 
@@ -21,6 +25,7 @@ internal data class BackupPayload(
     val accounts: List<BackupAccount>,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 class AppRepository(private val context: Context) {
     private val root = File(context.filesDir, "accounts")
     private val preferences = context.getSharedPreferences("local_accounts", Context.MODE_PRIVATE)
@@ -30,7 +35,15 @@ class AppRepository(private val context: Context) {
     private fun safe(id: String) =
         id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(80).ifBlank { "default" }
 
-    private fun store(id: String) = SnapshotStore(File(root, safe(id)))
+    private val stores = java.util.concurrent.ConcurrentHashMap<String, SnapshotStore>()
+    private fun store(id: String) = stores.computeIfAbsent(safe(id)) { SnapshotStore(File(root, it)) }
+    private fun directories() = root.listFiles()?.filter { it.isDirectory && it.name == safe(it.name) }
+        ?: error("Could not list local accounts.")
+
+    internal suspend fun ids() = withContext(Dispatchers.IO) { directories().map { it.name } }
+    internal suspend fun read(id: String) = withContext(Dispatchers.IO) {
+        store(id).load()?.copy(activeAccountId = id)
+    }
     fun activeId(): String = preferences.getString("active", "default") ?: "default"
 
     suspend fun load(): AppState? = withContext(Dispatchers.IO) {
@@ -41,6 +54,11 @@ class AppRepository(private val context: Context) {
             state = legacy.load()
             if (state != null) store(active).save(state.copy(activeAccountId = active))
         }
+        if (state == null && directories().isNotEmpty()) {
+            val existing = ids().firstOrNull { it != active && runCatching { read(it) }.getOrNull() != null }
+                ?: error("Your account is unavailable. No profiles were overwritten.")
+            return@withContext switch(existing)
+        }
         state?.let { decorate(it, active) }
     }
 
@@ -48,12 +66,11 @@ class AppRepository(private val context: Context) {
         val id = safe(state.activeAccountId)
         root.mkdirs()
         store(id).save(state.copy(activeAccountId = id, accounts = emptyList()))
-        preferences.edit().putString("active", id).apply()
     }
 
     suspend fun allStates(): List<AppState> = withContext(Dispatchers.IO) {
         root.mkdirs()
-        root.listFiles().orEmpty().filter { it.isDirectory }.mapNotNull { directory ->
+        directories().mapNotNull { directory ->
             runCatching { store(directory.name).load()?.copy(activeAccountId = directory.name) }.getOrNull()
         }
     }
@@ -73,18 +90,24 @@ class AppRepository(private val context: Context) {
         decorate(value, clean)
     }
 
-    suspend fun exportBackup(): ByteArray = withContext(Dispatchers.IO) {
+    suspend fun exportBackup(output: OutputStream) = withContext(Dispatchers.IO) {
         root.mkdirs()
-        val states = allStates()
-        val payload = BackupPayload(
-            activeAccountId = activeId(),
-            accounts = states.map { BackupAccount(it.activeAccountId, it) }
-        )
-        backupJson.encodeToString(payload).toByteArray(Charsets.UTF_8)
+        val accountIds = ids()
+        require(accountIds.size in 1..MAX_ACCOUNTS_PER_BACKUP) { "Cannot back up this many accounts." }
+        // Preserve the v1 envelope without retaining every decoded account at once.
+        output.write("""{"format":1,"activeAccountId":""".toByteArray())
+        backupJson.encodeToStream(activeId(), output)
+        output.write(""","accounts":[""".toByteArray())
+        accountIds.forEachIndexed { index, id ->
+            if (index != 0) output.write(','.code)
+            val state = read(id) ?: error("An account could not be backed up.")
+            backupJson.encodeToStream(BackupAccount(id, state), output)
+        }
+        output.write("]}".toByteArray())
     }
 
-    suspend fun importBackup(bytes: ByteArray): Int = withContext(Dispatchers.IO + NonCancellable) {
-        val payload = backupJson.decodeFromString<BackupPayload>(bytes.toString(Charsets.UTF_8))
+    suspend fun importBackup(input: InputStream): Int = withContext(Dispatchers.IO + NonCancellable) {
+        val payload = backupJson.decodeFromStream<BackupPayload>(input)
         require(payload.accounts.isNotEmpty()) { "That backup file contains no accounts." }
         require(payload.accounts.size <= MAX_ACCOUNTS_PER_BACKUP) {
             "That backup file has more than $MAX_ACCOUNTS_PER_BACKUP accounts."
@@ -92,9 +115,18 @@ class AppRepository(private val context: Context) {
 
         val staged = payload.accounts.map { entry ->
             val id = safe(entry.id)
+            require(id == entry.id) { "Invalid backup account ID." }
+            require(entry.state.posts.distinctBy { it.id }.size == entry.state.posts.size &&
+                entry.state.stories.distinctBy { it.id }.size == entry.state.stories.size) {
+                "Duplicate content IDs in backup."
+            }
             id to entry.state.copy(activeAccountId = id, accounts = emptyList())
         }
 
+        require(payload.format == 1 && staged.map { it.first }.distinct().size == staged.size) {
+            "Invalid account identifiers or unsupported backup format."
+        }
+        stores.clear()
         root.mkdirs()
         val stagingRoot = File(root, ".import_staging_${System.nanoTime()}")
         stagingRoot.mkdirs()
@@ -133,9 +165,9 @@ class AppRepository(private val context: Context) {
             staged.size
         } catch (failure: Exception) {
             installed.forEach { it.deleteRecursively() }
-            movedToPrevious.forEach { (original, saved) -> saved.renameTo(original) }
+            val restored = movedToPrevious.map { (original, saved) -> saved.renameTo(original) }
             stagingRoot.deleteRecursively()
-            previousRoot.deleteRecursively()
+            if (restored.all { it }) previousRoot.deleteRecursively()
             throw failure
         }
     }
@@ -148,7 +180,8 @@ class AppRepository(private val context: Context) {
         val clean = safe(id)
         val remaining = allStates().map { it.activeAccountId }.filterNot { it == clean }
         if (remaining.isEmpty()) return@withContext null
-        File(root, clean).deleteRecursively()
+        check(File(root, clean).deleteRecursively()) { "Could not remove this account." }
+        stores.remove(clean)
         val next = remaining.first()
         preferences.edit().putString("active", next).apply()
         store(next).load()?.let { decorate(it, next) }
@@ -158,18 +191,22 @@ class AppRepository(private val context: Context) {
         val directory = File(context.filesDir, "media")
         if (!directory.isDirectory) return@withContext 0
         val referenced = buildSet {
-            allStates().forEach { state ->
+            // Never collect from a partial index. Include the fallback generations.
+            if (root.listFiles()?.any { it.name.startsWith(".import_") } != false) return@withContext 0
+            for (id in ids()) store(id).forEachGeneration { state ->
                 state.posts.forEach { add(it.media.path) }
                 state.stories.forEach { add(it.media.path); add(it.overlay.sticker) }
                 add(state.profile.avatar)
                 state.liveHistory.forEach { add(it.config.thumbnail.path) }
                 state.activeLive?.let { add(it.config.thumbnail.path) }
+                add(state.draft.overlay.sticker)
                 add(state.draft.media.path)
                 add(state.draft.liveConfig.thumbnail.path)
             }
         }.mapNotNull { path -> path.takeIf { it.isNotBlank() }?.substringAfterLast('/') }.toSet()
         directory.listFiles().orEmpty().count { file ->
-            file.isFile && file.name !in referenced && file.delete()
+            file.isFile && file.lastModified() in 1 until System.currentTimeMillis() - 86_400_000 &&
+                file.name !in referenced && file.delete()
         }
     }
 
@@ -181,7 +218,7 @@ class AppRepository(private val context: Context) {
     private fun summaries(active: String, activeState: AppState): List<AccountSummary> {
         root.mkdirs()
         val ids =
-            root.listFiles().orEmpty().filter { it.isDirectory }.map { it.name }.toMutableSet().apply { add(active) }
+            directories().map { it.name }.toMutableSet().apply { add(active) }
         return ids.mapNotNull { id ->
             val state = if (id == active) activeState else runCatching { store(id).load() }.getOrNull()
                 ?: return@mapNotNull null

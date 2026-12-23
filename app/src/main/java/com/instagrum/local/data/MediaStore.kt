@@ -60,7 +60,7 @@ object MediaStore {
                 }
                 val ext = if (rawMime.contains("webm")) "webm" else if (rawMime.contains("quicktime")) "mov" else "mp4"
                 val finalVideo = File(directory, "${UUID.randomUUID()}.$ext")
-                file.renameTo(finalVideo)
+                check(file.renameTo(finalVideo)) { "Could not store this video." }
                 file = finalVideo
                 return@withContext Media(
                     path = Uri.fromFile(file).toString(),
@@ -85,80 +85,54 @@ object MediaStore {
                 else -> "jpg"
             }
             val renamed = File(directory, "${UUID.randomUUID()}.$ext")
-            file.renameTo(renamed)
+            check(file.renameTo(renamed)) { "Could not store this image." }
             file = renamed
 
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.path, bounds)
 
-            if ((bounds.outWidth <= 0 || bounds.outHeight <= 0) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                try {
-                    val src = ImageDecoder.createSource(file)
-                    val bmp = ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
+            val known = bounds.outWidth > 0 && bounds.outHeight > 0
+            if (known) sampleSize(bounds.outWidth, bounds.outHeight)
+            if (!known || ext in setOf("heic", "heif", "avif")) {
+                val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
                         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.setTargetSampleSize(sampleSize(info.size.width, info.size.height))
                     }
-                    if (bmp.width > 0 && bmp.height > 0) {
-                        bounds.outWidth = bmp.width
-                        bounds.outHeight = bmp.height
-                        val converted = File(directory, "${UUID.randomUUID()}.jpg")
-                        FileOutputStream(converted).use { out ->
-                            bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
-                        }
-                        bmp.recycle()
-                        file.delete()
-                        file = converted
+                } else {
+                    val options = BitmapFactory.Options().apply {
+                        inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight)
                     }
-                } catch (_: Throwable) {}
-            }
-
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    BitmapFactory.decodeFile(file.path, options) ?: error("Unsupported or damaged image.")
+                }
+                val converted = File(directory, "${UUID.randomUUID()}.jpg")
                 try {
-                    context.contentResolver.openInputStream(source)?.use { input ->
-                        val bmp = BitmapFactory.decodeStream(input)
-                        if (bmp != null && bmp.width > 0 && bmp.height > 0) {
-                            bounds.outWidth = bmp.width
-                            bounds.outHeight = bmp.height
-                            val converted = File(directory, "${UUID.randomUUID()}.jpg")
-                            FileOutputStream(converted).use { out ->
-                                bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
-                            }
-                            bmp.recycle()
-                            file.delete()
-                            file = converted
-                        }
-                    }
-                } catch (_: Throwable) {}
+                    ensureActive()
+                    converted.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+                    file.delete()
+                    file = converted
+                } catch (failure: Throwable) {
+                    converted.delete()
+                    throw failure
+                } finally {
+                    bitmap.recycle()
+                }
             }
-
-            require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Unsupported or damaged image." }
-            require(bounds.outWidth.toLong() * bounds.outHeight <= 150_000_000L) { "Please choose an image below 150 megapixels." }
-
-            if (ext in setOf("heic", "heif", "avif") && file.extension != "jpg") {
-                try {
-                    val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, _, _ ->
-                            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                        }
-                    } else {
-                        BitmapFactory.decodeFile(file.path)
-                    }
-                    if (bmp != null) {
-                        val converted = File(directory, "${UUID.randomUUID()}.jpg")
-                        FileOutputStream(converted).use { out ->
-                            bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
-                        }
-                        bmp.recycle()
-                        file.delete()
-                        file = converted
-                    }
-                } catch (_: Throwable) {}
-            }
-
             Media(path = Uri.fromFile(file).toString(), kind = MediaKind.IMAGE)
         } catch (failure: Throwable) {
             file.delete()
             throw failure
         }
+    }
+
+    // Cap conversion buffers, including extremely wide panoramas. Coil separately
+    // downsamples ordinary images to their actual display bounds.
+    internal fun sampleSize(width: Int, height: Int): Int {
+        require(width > 0 && height > 0) { "Unsupported or damaged image." }
+        require(width.toLong() * height <= 150_000_000L) { "Choose an image below 150 megapixels." }
+        var sample = 1
+        while (maxOf(width, height) > 2560 * sample) sample *= 2
+        return sample
     }
 
     private fun hasKnownImageSignature(file: File): Boolean {

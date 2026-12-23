@@ -109,6 +109,14 @@ private fun LocalVideo(uri: Uri, paused: Boolean, controls: Boolean) {
     var userPaused by rememberSaveable(uri.toString()) { mutableStateOf(false) }
     var muted by rememberSaveable(uri.toString()) { mutableStateOf(true) }
     var problem by remember(uri) { mutableStateOf<String?>(null) }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, _ ->
+            foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    if (!foreground) return
     val player = remember(uri) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(uri))
@@ -122,18 +130,16 @@ private fun LocalVideo(uri: Uri, paused: Boolean, controls: Boolean) {
             prepare()
         }
     }
-    DisposableEffect(lifecycle, player) {
-        val observer =
-            LifecycleEventObserver { _, _ -> foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); player.release() }
+    DisposableEffect(player) {
+        onDispose { player.release() }
     }
     LaunchedEffect(paused, foreground, userPaused, muted, player) {
         player.playWhenReady = foreground && !paused && !userPaused
         player.volume = if (muted) 0f else 1f
     }
     AndroidView(
-        factory = { TextureView(it).also(player::setVideoTextureView) },
+        factory = { TextureView(it) },
+        update = { player.setVideoTextureView(it) },
         modifier = Modifier.fillMaxSize(),
     )
     if (problem != null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -187,9 +193,7 @@ fun PrivateMediaPicker(
             val selectedKind = currentKind
             scope.launch {
                 try {
-                    val actualKind = if (mixed && context.contentResolver.getType(uri).orEmpty()
-                            .startsWith("video/")
-                    ) MediaKind.VIDEO else selectedKind
+                    val actualKind = if (mixed && selectedKind != MediaKind.REEL) MediaKind.IMAGE else selectedKind
                     callback(MediaStore.import(context, uri, actualKind))
                 } catch (cancelled: CancellationException) {
                     throw cancelled

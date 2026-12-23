@@ -218,7 +218,7 @@ private fun BackupControls(state: AppState, backup: BackupActions) {
     HorizontalDivider(Modifier.padding(vertical = 10.dp))
     Text("Your data", fontWeight = FontWeight.SemiBold)
     Text(
-        "Your accounts stay on this device and are included in Android's backup, so an app update never affects them. Save a file as well if you want a copy you control.",
+        "JSON backups include account data, not photos or videos. Keep your original media separately.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )

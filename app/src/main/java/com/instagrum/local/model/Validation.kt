@@ -44,6 +44,7 @@ fun LiveConfig.validated(): LiveConfig {
 }
 
 fun List<Comment>.threadWindow(limit: Int = 180): List<Comment> {
+    if (size <= limit) return this
     val byId = associateBy { it.id }
     val retained = linkedSetOf<String>()
     val prioritized = filter { it.own }.asReversed() + asReversed()
@@ -51,7 +52,8 @@ fun List<Comment>.threadWindow(limit: Int = 180): List<Comment> {
         val chain = linkedSetOf<String>()
         var current: Comment? = comment
         while (current != null && chain.add(current.id)) current = byId[current.parentId]
-        if ((retained + chain).size <= limit) retained += chain
+        if (retained.size + chain.count { it !in retained } <= limit) retained += chain
+        if (retained.size == limit) break
     }
     return filter { it.id in retained }
 }
