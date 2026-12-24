@@ -27,6 +27,9 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import coil.ImageLoader
 import coil.compose.SubcomposeAsyncImage
+import com.instagrum.local.model.Publishing
+import coil.request.videoFrameMillis
+import androidx.compose.ui.graphics.graphicsLayer
 import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
 import com.instagrum.local.data.MediaStore
@@ -54,7 +57,7 @@ fun MediaContent(
     playVideo: Boolean = false,
     paused: Boolean = false,
     controls: Boolean = true,
-    description: String? = null,
+    description: String? = null, edits: Publishing? = null, fit: Boolean = false,
 ) {
     val context = LocalContext.current
     val video = media.kind != MediaKind.IMAGE && media.path.isNotBlank()
@@ -62,7 +65,7 @@ fun MediaContent(
 
     val uri =
         remember(source) { Uri.parse(source).takeIf { it.scheme in listOf("file", "content", "android.resource") } }
-    Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+    Box(modifier.background(if (fit) MaterialTheme.colorScheme.background else Color.Black), contentAlignment = Alignment.Center) {
         when {
             uri == null -> Text(
                 "Only local media is supported",
@@ -70,18 +73,18 @@ fun MediaContent(
                 modifier = Modifier.padding(20.dp)
             )
 
-            video && playVideo -> LocalVideo(uri, paused, controls)
+            video && playVideo -> LocalVideo(uri, paused, controls, edits)
             else -> {
                 SubcomposeAsyncImage(
-                    model = remember(source, video) {
+                    model = remember(source, video, edits?.coverMs) {
                         ImageRequest.Builder(context).data(uri).apply {
-                            if (video) decoderFactory(VideoFrameDecoder.Factory())
+                            if (video) { decoderFactory(VideoFrameDecoder.Factory()); videoFrameMillis(edits?.coverMs ?: 0L) }
                         }.build()
                     },
                     imageLoader = LocalMediaLoader.current,
                     contentDescription = description,
                     modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
+                    contentScale = if (fit) ContentScale.Fit else ContentScale.Crop,
                     loading = { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant)) },
                     error = {
                         Box(
@@ -102,7 +105,7 @@ fun MediaContent(
 }
 
 @Composable
-private fun LocalVideo(uri: Uri, paused: Boolean, controls: Boolean) {
+private fun LocalVideo(uri: Uri, paused: Boolean, controls: Boolean, edits: Publishing?) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var foreground by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
@@ -118,9 +121,13 @@ private fun LocalVideo(uri: Uri, paused: Boolean, controls: Boolean) {
     }
     if (!foreground) return
     var attempt by remember(uri) { mutableIntStateOf(0) }
-    val player = remember(uri, attempt) {
+    val player = remember(uri, attempt, edits?.startMs, edits?.lengthMs) {
         ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(uri))
+            val start = edits?.startMs?.coerceIn(0L, 60000L) ?: 0L
+            val length = edits?.lengthMs?.coerceIn(0L, 60000L) ?: 0L
+            val clip = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(start)
+            if (length > 0L) clip.setEndPositionMs(start + length)
+            setMediaItem(MediaItem.Builder().setUri(uri).setClippingConfiguration(clip.build()).build())
             repeatMode = Player.REPEAT_MODE_ONE
             volume = 0f
             addListener(object : Player.Listener {
@@ -140,9 +147,25 @@ private fun LocalVideo(uri: Uri, paused: Boolean, controls: Boolean) {
     }
     AndroidView(
         factory = { TextureView(it) },
-        update = { player.setVideoTextureView(it) },
+        update = { texture ->
+            player.setVideoTextureView(texture)
+            val paint = if (edits?.mono == true) android.graphics.Paint().apply {
+                colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0f) })
+            } else null
+            texture.setLayerPaint(paint)
+        },
         modifier = Modifier.fillMaxSize(),
     )
+    if (edits != null && edits.title.isNotBlank()) {
+        var visible by remember(player) { mutableStateOf(false) }
+        LaunchedEffect(player, edits.titleMs) {
+            while (true) {
+                visible = player.currentPosition >= edits.titleMs
+                kotlinx.coroutines.delay(150)
+            }
+        }
+        if (visible) Text(edits.title, Modifier.background(Scrim).padding(12.dp), color = Color.White)
+    }
     if (problem != null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(Modifier.background(Scrim).padding(20.dp)) {
             Text(problem!!, color = Color.White)
@@ -240,4 +263,24 @@ fun PrivateMediaPicker(
 @Composable
 fun GalleryButton(kind: MediaKind, onSelected: (Media) -> Unit, mixed: Boolean = false) {
     PrivateMediaPicker(kind, onSelected, compact = true, mixed = mixed)
+}
+
+@Composable
+internal fun Soundtrack(track: Int) {
+    if (track !in 1..2) return
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var playing by remember(track) { mutableStateOf(false) }
+    DisposableEffect(track, playing, lifecycle) {
+        val resource = if (track == 1) com.instagrum.local.R.raw.drift else com.instagrum.local.R.raw.coast
+        val audio = if (playing) android.media.MediaPlayer.create(context, resource) else null
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) playing = false
+        }
+        lifecycle.addObserver(observer)
+        audio?.start()
+        audio?.setOnCompletionListener { playing = false }
+        onDispose { lifecycle.removeObserver(observer); audio?.release() }
+    }
+    TextButton(onClick = { playing = !playing }) { Text((if (playing) "Stop · " else "Play · ") + tracks[track]) }
 }

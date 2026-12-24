@@ -68,9 +68,13 @@ fun InstaApp(state: AppState, onAction: (Action) -> Unit, backup: BackupActions?
         Box(Modifier.fillMaxSize()) {
             when (route) {
                 "story" -> StoryViewer(state, session.openStoryId!!, onAction)
+                "feed" -> ForYou(state, onAction)
+                "messages" -> Inbox(state, onAction)
+                "dashboard" -> Dashboard(state, onAction)
                 "settings" -> SettingsScreen(state, onAction, backup)
                 "create" -> CreateScreen(state, onAction, flight, frontLens)
                 "live" -> LiveScreen(state, onAction, frontLens)
+                "recap" -> LiveRecap(state, onAction)
                 "history" -> LiveHistory(state, onAction)
                 "archive" -> StoryArchive(state, onAction)
                 "reels", "explore" -> ReelsScreen(state, onAction)
@@ -207,15 +211,16 @@ private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit, flight: F
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(horizontal = 16.dp)) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable { accountsOpen = true },
-                                verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { onAction(Action.Navigate("create")) }) {
+                                Icon(Icons.Default.Add, "create", Modifier.size(30.dp))
+                            }
+                            Row(Modifier.weight(1f).heightIn(min = 48.dp).padding(start = 24.dp).clickable { accountsOpen = true },
+                                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                                 Text(profile.username, Modifier.weight(1f, false), style = MaterialTheme.typography.titleLarge,
                                     maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                 Icon(Icons.Default.KeyboardArrowDown, "Switch account", Modifier.size(19.dp))
                             }
-                            IconButton(onClick = { onAction(Action.Navigate("create")) }) {
-                                Icon(Icons.Default.Add, "Create content", Modifier.size(30.dp))
-                            }
+                            ActivityIcon(state, onAction)
                             IconButton(onClick = { onAction(Action.Navigate("settings")) }) {
                                 Icon(Icons.Default.Menu, "Settings", Modifier.size(26.dp))
                             }
@@ -247,7 +252,7 @@ private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit, flight: F
                         }
                         if (profile.bio.isNotBlank()) Text(profile.bio, style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(top = 2.dp))
-                        Surface(onClick = { onAction(Action.Navigate("settings")) }, shape = RoundedCornerShape(9.dp),
+                        Surface(onClick = { onAction(Action.Navigate("dashboard")) }, shape = RoundedCornerShape(9.dp),
                             color = colors.surfaceVariant, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
                             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                                 Text("Professional dashboard", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -411,6 +416,6 @@ internal fun PostTile(post: Post, flight: Flight, modifier: Modifier, onAction: 
     Box(modifier.aspectRatio(.75f).testTag("grid-${post.id}")
         .onGloballyPositioned { frame.bounds = it.frame() }
         .clickable { onAction(Action.OpenPost(post.id)) }) {
-        MediaContent(post.media, Modifier.fillMaxSize(), description = post.caption.ifBlank { "Open post" })
+        MediaContent(post.media, Modifier.fillMaxSize(), description = post.caption.ifBlank { "Open post" }, edits = post.publishing)
     }
 }

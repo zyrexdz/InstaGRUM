@@ -13,7 +13,7 @@ val Scrim = Color.Black.copy(alpha = .58f)
 private val Night = Color(0xFF0C1014)
 private val Raised = Color(0xFF25292E)
 private val Link = Color(0xFF8EA9FF)
-private val Blue = Color(0xFF4057E8)
+private val Blue = Color(0xFF4A5DF9)
 private val DarkScheme = darkColorScheme(
     primary = Link, onPrimary = Night, primaryContainer = Color(0xFF223355), onPrimaryContainer = Color.White,
     secondary = Color.White, onSecondary = Night, secondaryContainer = Raised, onSecondaryContainer = Color.White,

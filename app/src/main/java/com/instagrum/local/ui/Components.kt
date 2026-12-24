@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -190,26 +191,23 @@ fun SectionTitle(title: String, action: String? = null, onAction: (() -> Unit)? 
 @Composable
 fun BottomNav(state: AppState, onAction: (Action) -> Unit) {
     val active = if (state.session.tab == "home") "profile" else state.session.tab
-    val newest = state.activity.firstOrNull { !it.read }
+    val unread = state.community.mail.any { !it.read }
     val colors = MaterialTheme.colorScheme
     Column(Modifier.background(colors.background)) {
         HorizontalDivider(thickness = .5.dp)
         Row(Modifier.fillMaxWidth().navigationBarsPadding().height(52.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            listOf("notifications", "search", "create", "reels", "profile").forEach { tab ->
+            listOf("feed", "reels", "messages", "search", "profile").forEach { tab ->
                 val current = active == tab
                 Box(Modifier.weight(1f).fillMaxHeight().semantics { selected = current }
                     .clickable { onAction(Action.Navigate(tab = tab)) }, contentAlignment = Alignment.Center) {
                     when (tab) {
-                        "notifications" -> {
-                            Icon(if (current) Icons.Default.Favorite else HeartOutline,
-                                "Activity", Modifier.size(26.dp))
-                            if (newest != null) Box(Modifier.offset(y = 18.dp).size(6.dp)
-                                .background(HeartColor, CircleShape).semantics { contentDescription = "Unread activity" })
+                        "feed" -> Icon(if (current) Icons.Default.Home else androidx.compose.material.icons.Icons.Outlined.Home, "Home", Modifier.size(28.dp))
+                        "messages" -> {
+                            Icon(PlaneOutline, "Messages", Modifier.size(26.dp))
+                            if (unread) Box(Modifier.offset(y = 18.dp).size(6.dp).background(HeartColor, CircleShape))
                         }
-                        "search" -> Icon(SearchOutline, "Search", Modifier.size(28.dp))
-                        "create" -> Box(Modifier.size(23.dp).border(2.dp, colors.onBackground, RoundedCornerShape(7.dp)),
-                            contentAlignment = Alignment.Center) { Icon(Icons.Default.Add, tab, Modifier.size(20.dp)) }
+                        "search" -> Icon(SearchOutline, "Search", Modifier.size(26.dp))
                         "reels" -> ReelIcon("Watch reels", current)
                         else -> AvatarFromProfile(state.profile, Modifier.size(27.dp).semantics { contentDescription = "Profile" }
                             .then(if (current) Modifier.border(1.6.dp, colors.onBackground, CircleShape).padding(3.dp) else Modifier))

@@ -628,6 +628,11 @@ fun StoryInsightsPanel(state: AppState, initialId: String, onAction: (Action) ->
                 if (analytics) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp)) {
                     InsightSection("Story insights", story.views, "Views")
                     HorizontalDivider()
+                    if (story.overlay.sticker.isNotBlank()) {
+                        InsightLine("Sticker taps", story.insights.stickerTaps)
+                        Text("Sampled answers · " + story.answers.size)
+                        story.answers.values.groupingBy { it }.eachCount().forEach { (answer, count) -> InsightLine(answer, count.toLong()) }
+                    }
                     InsightLine("Likes", story.insights.likes)
                     InsightLine("Replies", story.insights.replies)
                     InsightLine("Shares", story.insights.shares)

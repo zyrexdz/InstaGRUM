@@ -38,6 +38,7 @@ import kotlin.math.roundToInt
 @Composable
 fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, frontLens: MutableState<Boolean>) {
     var draft by remember { mutableStateOf(state.draft) }
+    var browsing by rememberSaveable { mutableStateOf(draft.mode == 0 && draft.stage != "editor") }
     var front by frontLens
     var flash by rememberSaveable { mutableStateOf(false) }
     var capture by remember { mutableIntStateOf(0) }
@@ -62,7 +63,8 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
     }
 
     fun back() {
-        if (draft.stage == "editor") update(draft.copy(stage = "camera")) else onAction(Action.Navigate())
+        if (!browsing && draft.mode == 0 && draft.stage == "camera") { browsing = true; return }
+        if (draft.stage == "editor") { browsing = draft.mode == 0; update(draft.copy(stage = "camera")) } else onAction(Action.Navigate())
     }
     BackHandler {
         if (publishing) publishing = false else back()
@@ -101,25 +103,24 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
                 0,
                 0,
                 0,
-                35, returnToGrid = true
+                35, returnToGrid = true, publishing = draft.publishing
             )
         )
     }
     val composing = draft.stage == "editor" && !story && !live
-    InstaTheme(!composing || state.settings.darkMode) {
+    InstaTheme((!composing && !browsing) || state.settings.darkMode) {
         val colors = MaterialTheme.colorScheme
-        Surface(Modifier.fillMaxSize().testTag("creator"), color = if (composing) colors.background else Color.Black) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                if (composing) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = ::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                        Text(if (reel) "New reel" else "New post", Modifier.weight(1f).padding(start = 8.dp),
-                            style = MaterialTheme.typography.titleLarge)
-                        IconButton(onClick = { onAction(Action.Navigate()) }) { Icon(Icons.Default.Close, "Close creation") }
-                    }
+        Surface(Modifier.fillMaxSize().testTag("creator"), color = if (composing || browsing) colors.background else Color.Black) {
+            if (composing) Publish(state, draft, flight, publishing, ::update,
+                { onAction(Action.Navigate()) }, { publishing = true })
+            else if (browsing) Recents(state, ::back, ::select, { browsing = false }) { mode ->
+                if (mode != 0) {
+                    browsing = false
+                    update(draft.copy(mode = mode, stage = "camera", media = Media(kind = if (mode == 3) MediaKind.REEL else MediaKind.IMAGE)))
                 }
-                Box(Modifier.weight(1f).fillMaxWidth().then(if (composing) Modifier.padding(16.dp) else Modifier)
-                    .clip(RoundedCornerShape(12.dp))) {
+            }
+            else Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+                Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp))) {
                     AnimatedContent(
                         draft.stage,
                         transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
@@ -127,11 +128,9 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
                     ) { stage ->
                         if (stage == "editor") {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                val preview = if (composing) Modifier.aspectRatio(if (reel) .7f else .8f)
-                                    .clip(RoundedCornerShape(12.dp)) else Modifier.fillMaxSize()
                                 MediaContent(
                                     draft.media,
-                                    preview.onGloballyPositioned { flight.editor = it.frame() },
+                                    Modifier.fillMaxSize(),
                                     playVideo = true,
                                     paused = publishing || textEditor || stickers,
                                     controls = false
@@ -152,7 +151,7 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
                             onRecordingProgress = { recordProgress = it }
                         )
                     }
-                    if (!composing) Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         CreatorIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back", ::back)
                         Spacer(Modifier.weight(1f))
                         if (draft.stage == "editor" && story) {
@@ -209,23 +208,6 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
                         modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp)
                     )
                 }
-                if (composing) {
-                    BasicTextField(draft.caption, { update(draft.copy(caption = it.take(2200))) },
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("captionInput"),
-                        cursorBrush = SolidColor(colors.primary), textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
-                        maxLines = 4, decorationBox = { field ->
-                            Box(Modifier.heightIn(min = 56.dp).padding(vertical = 12.dp)) {
-                                if (draft.caption.isEmpty()) Text("Write a caption…", color = colors.onSurfaceVariant)
-                                field()
-                            }
-                        })
-                    HorizontalDivider(thickness = .5.dp)
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        AvatarFromProfile(state.profile, Modifier.size(32.dp))
-                        Text(state.profile.username, Modifier.padding(start = 10.dp).weight(1f), fontWeight = FontWeight.SemiBold)
-                        Text("Offline audience", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    }
-                }
                 if (draft.stage == "editor" && !live) {
                     Row(
                         Modifier.fillMaxWidth().imePadding().padding(12.dp),
@@ -253,12 +235,7 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
                             ) {
                                 Icon(Icons.Default.Stars, null, tint = Color(0xFF68C871)); Text("  Close friends")
                             }
-                        } else Button(
-                            enabled = !publishing && (!reel || draft.media.kind != MediaKind.IMAGE),
-                            onClick = { publishing = true },
-                            colors = actionColors(), shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("publishButton")
-                        ) { Text("Share") }
+                        }
                     }
                 } else {
                     Row(
@@ -320,6 +297,7 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
                     Row(Modifier.fillMaxWidth().padding(bottom = 18.dp), horizontalArrangement = Arrangement.Center) {
                         listOf(0 to "POST", 1 to "STORY", 3 to "REEL", 2 to "LIVE").forEach { (mode, title) ->
                             TextButton(onClick = {
+                                browsing = mode == 0
                                 update(
                                     draft.copy(
                                         mode = mode,
@@ -366,9 +344,16 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
     }
     if (stickers) AlertDialog(
         onDismissRequest = { stickers = false },
-        title = { Text("Add a little something") },
+        title = { Text("Story stickers") },
         text = {
             Column {
+                Text("Use Aa for your question, then choose a sticker.")
+                listOf("Poll", "Question", "Quiz", "Emoji slider").forEach { type ->
+                    TextButton(onClick = {
+                        update(draft.copy(overlay = draft.overlay.copy(sticker = type)))
+                        stickers = false
+                    }) { Text(type) }
+                }
                 listOf(listOf("🤍", "✨", "🔥", "🫶"), listOf("GOOD DAY", "WEEKEND", "MOOD", "📍 HERE")).forEach { row ->
                     Row {
                         row.forEach { sticker ->
@@ -437,7 +422,13 @@ fun StoryDecoration(overlay: StoryOverlay, modifier: Modifier = Modifier, onChan
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
             if (overlay.sticker.isNotBlank()) Text(
-                overlay.sticker,
+                when (overlay.sticker) {
+                    "Poll" -> "Yes     /     No"
+                    "Question" -> "Ask me anything"
+                    "Quiz" -> "True     /     False"
+                    "Emoji slider" -> "♡ ━━━━━ ♥"
+                    else -> overlay.sticker
+                },
                 color = Color.White,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
@@ -472,6 +463,7 @@ private fun BroadcastSummary(live: LiveSession) {
             Stat("Likes", live.likes, Modifier.weight(1f))
             Stat("Comments", live.totalComments, Modifier.weight(1f))
         }
+        Trend(live.room.samples.map { it.toLong() }, "Viewers over time")
         HorizontalDivider()
     }
 }

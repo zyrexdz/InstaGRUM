@@ -51,7 +51,7 @@ private val shade = Brush.verticalGradient(
 fun LiveScreen(state: AppState, onAction: (Action) -> Unit, frontLens: MutableState<Boolean>) {
     val live = state.activeLive
     if (live == null) {
-        LaunchedEffect(Unit) { onAction(Action.Navigate("history")) }
+        LaunchedEffect(Unit) { onAction(Action.Navigate("recap")) }
         return
     }
     key(live.id) {
@@ -74,6 +74,20 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
     var maxZoom by remember(camera, front) { mutableFloatStateOf(1f) }
     var hideChat by rememberSaveable { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Comment?>(null) }
+    var guest by remember { mutableStateOf<FakePerson?>(null) }
+    var silenced by remember { mutableStateOf(setOf<String>()) }
+    var moderator by remember { mutableStateOf<FakePerson?>(null) }
+    var poll by rememberSaveable { mutableStateOf("") }
+    var notice by remember { mutableStateOf("") }
+    val arrival = live.audience.lastOrNull()
+    LaunchedEffect(arrival?.person?.id) {
+        notice = ""
+        if (arrival != null && live.elapsedSeconds - arrival.joinedAt < 2 && live.viewers > 0) {
+            notice = arrival.person.username + " joined"
+            kotlinx.coroutines.delay(2000)
+            notice = ""
+        }
+    }
     var pinned by remember { mutableStateOf<Comment?>(null) }
     val cover = live.config.thumbnail.takeIf { it.path.isNotBlank() }
     val haptic = LocalHapticFeedback.current
@@ -101,6 +115,17 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
             translationY = (1f - entrance.value) * 10.dp.toPx()
         }) {
             HostBar(profile, live.viewers, open)
+            guest?.takeIf { fan -> live.audience.any { it.person.id == fan.id } }?.let { fan ->
+                Row(Modifier.fillMaxWidth().background(Scrim).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(fan, Modifier.size(54.dp))
+                    Text("  Guest · " + fan.username, Modifier.weight(1f))
+                    IconButton(onClick = { guest = null }) { Icon(Icons.Default.Close, "Remove guest") }
+                }
+            }
+            if (live.room.question.isNotEmpty()) {
+                Text(live.room.question + " · Yes " + live.room.voters.values.count { it } + " / No " + live.room.voters.values.count { !it },
+                    Modifier.padding(12.dp).background(Scrim, RoundedCornerShape(10.dp)).padding(10.dp))
+            }
             if (paused) Text("Activity paused", Modifier.padding(start = 14.dp), style = MaterialTheme.typography.labelMedium)
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                 val short = maxHeight < (if (camera && cover == null) 466.dp else 370.dp)
@@ -128,7 +153,14 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
                     androidx.compose.animation.AnimatedVisibility(!hideChat, modifier = Modifier.weight(1f, false),
                         enter = fadeIn(Motion.tab()) + expandVertically(Motion.tab(), Alignment.Bottom),
                         exit = fadeOut(Motion.quick()) + shrinkVertically(Motion.tab(), Alignment.Bottom)) {
-                        Chat(live.chat, pinned?.id) { selected = it; open(Panel.Comment) }
+                        val visible = remember(live.chat, silenced, moderator) {
+                            val seen = mutableSetOf<String>()
+                            live.chat.filter { it.person.id !in silenced && (moderator == null || it.own || seen.add(it.text.lowercase())) }
+                        }
+                        Chat(visible, pinned?.id) { selected = it; open(Panel.Comment) }
+                    }
+                    androidx.compose.animation.AnimatedVisibility(!hideChat && notice.isNotBlank()) {
+                        Text(notice, Modifier.padding(8.dp), fontSize = 13.sp)
                     }
                     pinned?.takeUnless { hideChat }?.let { pin ->
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { pinned = null }.padding(vertical = 6.dp),
@@ -161,6 +193,14 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
                     Text(comment.text, Modifier.padding(20.dp), maxLines = 5, overflow = TextOverflow.Ellipsis)
                     HorizontalDivider()
                     Option("Pin comment", Icons.Outlined.PushPin) { pinned = comment; open(null) }
+                    if (!comment.own) {
+                        Option("Mute in chat", Icons.Default.VolumeOff) {
+                            silenced = silenced + comment.person.id
+                            if (pinned?.person?.id == comment.person.id) pinned = null
+                            open(null)
+                        }
+                        Option("Make moderator · filter repeated messages", PeopleOutline) { moderator = comment.person; open(null) }
+                    }
                 }
                 else -> Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(live.config.title, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge)
@@ -176,6 +216,22 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
                         hideChat = !hideChat; open(null)
                     }
                     Option("Viewers", PeopleOutline) { open(Panel.Viewers) }
+                    moderator?.let { Option("Remove moderator · " + it.username, PeopleOutline) { moderator = null } }
+                    if (silenced.isNotEmpty()) Option("Unmute everyone", PeopleOutline) { silenced = emptySet() }
+                    if (live.room.question.isEmpty()) {
+                        OutlinedTextField(poll, { poll = it.take(100) }, Modifier.padding(horizontal = 20.dp), label = { Text("Yes or no question") })
+                        TextButton(enabled = poll.isNotBlank(), onClick = { dispatch(Action.LivePoll(poll)); poll = ""; open(null) }) { Text("Start poll") }
+                    } else Option("End poll", Icons.Outlined.BarChart) { dispatch(Action.LivePoll("")); open(null) }
+                    Text("Questions", Modifier.padding(16.dp), fontWeight = FontWeight.Bold)
+                    val questions = live.chat.filter { !it.own && '?' in it.text && it.person.id !in silenced }.takeLast(8)
+                    if (questions.isEmpty()) Text("No questions yet", Modifier.padding(horizontal = 16.dp))
+                    questions.forEach { q -> Option(q.text, Icons.Outlined.PushPin) { pinned = q; open(null) } }
+                    Text("Guest requests", Modifier.padding(16.dp), fontWeight = FontWeight.Bold)
+                    val requests = live.audience.take(live.viewers.coerceAtLeast(0)).filter {
+                        it.talkative && live.elapsedSeconds - it.joinedAt > 12 && it.person.id.hashCode().mod(4) == 0
+                    }.take(5)
+                    if (requests.isEmpty()) Text("No requests yet", Modifier.padding(horizontal = 16.dp))
+                    requests.forEach { fan -> Option("Accept · " + fan.person.username, PeopleOutline) { guest = fan.person; open(null) } }
                 }
             }
             Spacer(Modifier.height(16.dp))

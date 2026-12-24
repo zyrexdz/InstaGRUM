@@ -71,7 +71,7 @@ fun ReelsScreen(state: AppState, onAction: (Action) -> Unit) {
                     Modifier.fillMaxSize(),
                     playVideo = page == pager.settledPage && state.session.openPostId == null,
                     paused = comments != null || paused,
-                    controls = false
+                    controls = false, edits = post.publishing
                 )
                 Box(
                     Modifier.fillMaxSize().background(
@@ -102,6 +102,7 @@ fun ReelsScreen(state: AppState, onAction: (Action) -> Unit) {
                         ); Text("  ${state.profile.username}", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                     Text(post.caption, color = Color.White, maxLines = 3)
+                    if (page == pager.settledPage && comments == null) Soundtrack(post.publishing?.soundtrack ?: 0)
                     Text(
                         "${formatCount(post.views)} views",
                         color = Color.White.copy(alpha = .7f),
@@ -313,12 +314,13 @@ fun PersonSheet(state: AppState, original: FakePerson, onAction: (Action) -> Uni
                     tint = MaterialTheme.colorScheme.primary
                 )
             }
-            Text(person.displayName)
+            Text(person.displayName + " · " + person.voice())
             Text(
                 "Fictional profile",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelSmall
             )
+            TextButton(onClick = { onAction(Action.Accept(person)); onAction(Action.Navigate("messages", person.id)); onDismiss() }) { Text("Message") }
             Button(
                 onClick = { onAction(Action.Follow(person.id)) },
                 modifier = Modifier.fillMaxWidth(),
@@ -352,7 +354,7 @@ fun LocalSearch(state: AppState, onAction: (Action) -> Unit, flight: Flight) {
         }
     }
     val people = remember(state.people, term) {
-        if (term.isEmpty()) state.people else state.people.filter {
+        (state.people + com.instagrum.local.simulation.creators).distinctBy { it.id }.filter {
             it.username.contains(term, true) || it.displayName.contains(term, true)
         }
     }
@@ -377,6 +379,8 @@ fun LocalSearch(state: AppState, onAction: (Action) -> Unit, flight: Flight) {
             Row(Modifier.padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterTab("Posts", !accounts) { accounts = false }
                 FilterTab("Accounts", accounts) { accounts = true }
+                Spacer(Modifier.weight(1f))
+                ActivityIcon(state, onAction)
             }
             if (accounts) LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp)) {
                 items(people, key = { it.id }) { person -> PersonRow(person, onAction) { selected = person } }

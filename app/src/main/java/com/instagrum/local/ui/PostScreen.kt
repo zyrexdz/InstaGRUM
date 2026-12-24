@@ -123,7 +123,7 @@ private fun PostItem(state: AppState, post: Post, active: Boolean, onAction: (Ac
                 post.media,
                 Modifier.fillMaxSize(),
                 playVideo = active && !fullScreen,
-                paused = comments || controls || insights
+                paused = comments || controls || insights, edits = post.publishing
             )
             if (heart > 0) Icon(Icons.Default.Favorite, null, tint = HeartColor,
                 modifier = Modifier.align(Alignment.TopStart).size(78.dp).graphicsLayer {
@@ -149,7 +149,7 @@ private fun PostItem(state: AppState, post: Post, active: Boolean, onAction: (Ac
                 CountAction(
                     if (post.liked) Icons.Default.Favorite else HeartOutline,
                     "Like post",
-                    post.likes,
+                    if (post.publishing?.hideLikes == true) 0 else post.likes,
                     if (post.liked) HeartColor else LocalContentColor.current,
                     like
                 )
@@ -182,7 +182,14 @@ private fun PostItem(state: AppState, post: Post, active: Boolean, onAction: (Ac
                 Text(" views", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("View insights", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             }
-            if (post.likes > 0) LikedByRow(post)
+            if (post.likes > 0 && post.publishing?.hideLikes != true) LikedByRow(post)
+            post.publishing?.let { opt ->
+                val labels = listOfNotNull(opt.collaborator?.let { "With @" + it.username }, opt.tag.takeIf { it.isNotBlank() }?.let { "@$it" },
+                    if (opt.ai) "AI info" else null, opt.link, opt.prompt).filter { it.isNotBlank() }
+                if (labels.isNotEmpty()) Text(labels.joinToString(" · "), color = MaterialTheme.colorScheme.primary)
+                if (opt.poll.isNotEmpty()) Text(opt.poll + " · Yes " + post.votes.values.count { it } + " / No " + post.votes.values.count { !it })
+                if (active && !fullScreen && !comments) Soundtrack(opt.soundtrack)
+            }
             if (post.caption.isNotBlank()) Text(buildAnnotatedString {
                 withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(state.profile.username) }
                 append("  "); append(post.caption)
@@ -447,7 +454,7 @@ private fun PostControls(post: Post, onAction: (Action) -> Unit, onDismiss: () -
                             frozen = it; onAction(
                             Action.PostStats(
                                 post.id,
-                                post.likes,
+                                if (post.publishing?.hideLikes == true) 0 else post.likes,
                                 post.commentCount,
                                 post.views,
                                 it,
