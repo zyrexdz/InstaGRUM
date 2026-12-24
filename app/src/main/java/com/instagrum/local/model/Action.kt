@@ -1,5 +1,7 @@
 package com.instagrum.local.model
 
+const val ACCOUNT_LIMIT = 5
+
 sealed interface Action {
     data class Navigate(val screen: String = "main", val tab: String = "home") : Action
     data class SwitchAccount(val id: String) : Action
@@ -7,7 +9,7 @@ sealed interface Action {
     data class Message(val peer: FakePerson, val text: String) : Action
     data class Accept(val peer: FakePerson) : Action
     data class LivePoll(val question: String) : Action
-    data object CreateAccount : Action
+    data class CreateAccount(val profile: Profile, val owner: String) : Action
     data class OpenPost(val id: String?) : Action
     data class OpenStory(val id: String?, val progress: Float = 0f, val highlight: String? = null) : Action
     data class ViewStory(val id: String) : Action

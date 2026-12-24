@@ -30,7 +30,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun dispatch(action: Action) = runtime.enqueue(action)
+    fun dispatch(action: Action, owner: String? = runtime.state.value?.activeAccountId) = runtime.enqueue(action, owner)
 
     private fun transfer(onResult: (String) -> Unit, operation: suspend () -> String) {
         viewModelScope.launch {
@@ -129,5 +129,5 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setForeground(active: Boolean) = runtime.setForeground(active)
-    fun openNotification(id: String) = dispatch(Action.OpenActivity(id))
+    fun openNotification(id: String) = runtime.enqueue(Action.OpenActivity(id))
 }

@@ -35,6 +35,51 @@ class StabilityTest {
 
     @After fun close() = SimulatorRuntime.releaseForTests()
 
+    @Test fun sixthAccountRejectedWithoutChangingSelection() = runBlocking {
+        for (i in 1..5) repo.create("p$i", profile.copy(profile = Profile("user$i", "User $i")))
+        assertTrue(runCatching { repo.create("sixth", profile) }.isFailure)
+        assertEquals("p5", AppRepository(context).load()?.activeAccountId)
+        assertEquals(5, repo.ids().size)
+    }
+
+    @Test fun createSwitchAndRestartKeepAllFiveProfilesAndIgnoreLateEdits() = runBlocking {
+        repo.save(profile.copy(posts = listOf(Post("original", Media(), "Original", createdAt = now)),
+            draft = CreationDraft(caption = "first draft")))
+        val runtime = SimulatorRuntime.get(context)
+        runtime.load()
+        val owners = mutableListOf("default")
+        for (i in 2..5) {
+            val previous = owners.last()
+            val create = Action.CreateAccount(Profile("user$i", "User $i"), previous)
+            runtime.dispatch(create)
+            runtime.dispatch(create)
+            val fresh = runtime.state.value!!
+            assertNull(runtime.error.value)
+            assertEquals(i, fresh.accounts.size)
+            assertEquals("user$i", fresh.profile.username)
+            assertTrue(fresh.posts.isEmpty())
+            assertEquals("", fresh.draft.caption)
+            owners += fresh.activeAccountId
+            runtime.dispatch(Action.SaveDraft(CreationDraft(caption = "draft $i")))
+            runtime.dispatch(Action.SaveDraft(CreationDraft(caption = "stale")), previous)
+        }
+        runtime.dispatch(Action.CreateAccount(Profile("user6", "User 6"), owners.last()))
+        assertEquals(owners.last(), runtime.state.value!!.activeAccountId)
+        runtime.dispatch(Action.SwitchAccount("default"))
+        SimulatorRuntime.releaseForTests()
+        val reopened = SimulatorRuntime.get(context)
+        reopened.load()
+        val original = reopened.state.value!!
+        assertEquals("default", original.activeAccountId)
+        assertEquals("original", original.posts.single().id)
+        assertEquals("first draft", original.draft.caption)
+        assertEquals(5, original.accounts.size)
+        owners.drop(1).forEachIndexed { index, owner ->
+            reopened.dispatch(Action.SwitchAccount(owner))
+            assertEquals("draft " + (index + 2), reopened.state.value!!.draft.caption)
+        }
+    }
+
     @Test fun inactiveGrowthDoesNotSelectAnotherProfile() = runBlocking {
         repo.create("first", profile)
         repo.create("second", profile.copy(profile = Profile("second", "Second")))

@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
                         if (value != null) {
                             val context = this@MainActivity
                             InstaApp(
-                                value, viewModel::dispatch, BackupActions(
+                                value, { viewModel.dispatch(it, value.activeAccountId) }, BackupActions(
                                     export = { uri -> viewModel.exportBackup(uri, context) { toast(it) } },
                                     import = { uri -> viewModel.importBackup(uri, context) { toast(it) } },
                                     archive = { uri, restore -> viewModel.archive(uri, context, restore) { toast(it) } },

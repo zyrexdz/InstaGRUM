@@ -122,6 +122,24 @@ class StudioTest {
         }
     }
 
+    @Test fun addAccountBackNeverLeavesCurrentProfile() {
+        val existing = state.value.copy(accounts = listOf(AccountSummary("default", profile.username, profile.displayName)))
+        state.value = existing
+        launch()
+        ui.onNodeWithContentDescription("Switch account").performClick()
+        ui.onNodeWithText("Add account", substring = true).performClick()
+        capture("add-account")
+        ui.onNodeWithTag("setupUsername").assertIsDisplayed().performTextInput("second.profile")
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithText(profile.username).assertIsDisplayed()
+        ui.runOnIdle {
+            assertEquals(existing.posts, state.value.posts)
+            assertEquals(existing.profile, state.value.profile)
+            assertEquals(existing.draft, state.value.draft)
+            assertEquals(existing.accounts, state.value.accounts)
+        }
+    }
+
     @Test fun contactSheet() {
         launch()
         ui.onNodeWithText(profile.username).assertIsDisplayed()

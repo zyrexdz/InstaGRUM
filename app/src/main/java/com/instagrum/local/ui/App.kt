@@ -40,7 +40,10 @@ import kotlinx.coroutines.flow.filterNotNull
 @Composable
 fun InstaApp(state: AppState, onAction: (Action) -> Unit, backup: BackupActions? = null) {
     if (!state.profileCreated) {
-        OnboardingScreen(state, onAction); return
+        val previous = state.accounts.firstOrNull { it.id != state.activeAccountId && it.username.isNotBlank() }
+        val exit: (() -> Unit)? = previous?.let { account -> { onAction(Action.SwitchAccount(account.id)) } }
+        key(state.activeAccountId) { OnboardingScreen(state, onAction, cancel = exit) }
+        return
     }
     val session = state.session
     BackHandler(
@@ -89,7 +92,7 @@ fun InstaApp(state: AppState, onAction: (Action) -> Unit, backup: BackupActions?
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AccountSwitcher(state: AppState, onAction: (Action) -> Unit, dismiss: () -> Unit) {
+private fun AccountSwitcher(state: AppState, onAction: (Action) -> Unit, add: () -> Unit, dismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = dismiss) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Text("Accounts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.align(Alignment.CenterHorizontally))
@@ -120,7 +123,9 @@ private fun AccountSwitcher(state: AppState, onAction: (Action) -> Unit, dismiss
                     }
                 }
             }
-            TextButton(onClick = { onAction(Action.CreateAccount); dismiss() }, modifier = Modifier.fillMaxWidth()) {
+            if (state.accounts.size >= ACCOUNT_LIMIT) {
+                Text("All $ACCOUNT_LIMIT account slots are in use", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else TextButton(onClick = add, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.AddCircleOutline, null)
                 Text("  Add account")
             }
@@ -168,6 +173,7 @@ private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit, flight: F
     val totals = remember(state.posts) { state.posts.sumOf { it.likes } to state.posts.sumOf { it.views } }
     var editOpen by rememberSaveable { mutableStateOf(false) }
     var peopleSheet by rememberSaveable { mutableStateOf<String?>(null) }
+    var adding by rememberSaveable { mutableStateOf(false) }
     var accountsOpen by rememberSaveable { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     LaunchedEffect(refreshing) {
@@ -395,7 +401,11 @@ private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit, flight: F
     }
     if (sharing) ShareText("Share profile", "@${profile.username} · ${profile.displayName}") { sharing = false }
     if (editOpen) EditProfileDialog(profile, onAction) { editOpen = false }
-    if (accountsOpen) AccountSwitcher(state, onAction) { accountsOpen = false }
+    if (accountsOpen) AccountSwitcher(state, onAction, add = {
+        accountsOpen = false
+        adding = true
+    }) { accountsOpen = false }
+    if (adding) OnboardingScreen(state, onAction, adding = true, cancel = { adding = false })
     peopleSheet?.let { label ->
         PeopleSheet(
             state,

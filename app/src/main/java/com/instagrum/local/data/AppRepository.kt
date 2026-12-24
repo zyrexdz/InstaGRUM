@@ -1,6 +1,7 @@
 package com.instagrum.local.data
 
 import android.content.Context
+import com.instagrum.local.model.ACCOUNT_LIMIT
 import com.instagrum.local.model.AccountSummary
 import com.instagrum.local.model.AppState
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +85,14 @@ class AppRepository(private val context: Context) {
 
     suspend fun create(id: String, state: AppState): AppState = withContext(Dispatchers.IO + NonCancellable) {
         val clean = safe(id)
+        root.mkdirs()
+        require(state.profileCreated && clean == id && !File(root, clean).exists()) { "Invalid or existing account." }
+        // Ignore unfinished setup snapshots left by older versions, but never overwrite them.
+        val existing = directories().mapNotNull { directory ->
+            store(directory.name).load()?.takeIf { it.profileCreated }?.profile?.username
+        }
+        require(existing.size < ACCOUNT_LIMIT) { "You can have up to $ACCOUNT_LIMIT accounts." }
+        require(existing.none { it.equals(state.profile.username, true) }) { "Username already in use." }
         val value = state.copy(activeAccountId = clean, accounts = emptyList())
         store(clean).save(value)
         preferences.edit().putString("active", clean).apply()
@@ -128,6 +137,11 @@ class AppRepository(private val context: Context) {
         }
         stores.clear()
         root.mkdirs()
+        val incomingIds = staged.map { it.first }.toSet()
+        val kept = directories().count { it.name !in incomingIds && store(it.name).load()?.profileCreated == true }
+        require(kept + staged.count { it.second.profileCreated } <= ACCOUNT_LIMIT) {
+            "This backup would exceed the $ACCOUNT_LIMIT-account limit. Nothing was replaced."
+        }
         val stagingRoot = File(root, ".import_staging_${System.nanoTime()}")
         stagingRoot.mkdirs()
         val previousRoot = File(root, ".import_previous_${System.nanoTime()}")
@@ -178,7 +192,7 @@ class AppRepository(private val context: Context) {
 
     suspend fun deleteAccount(id: String): AppState? = withContext(Dispatchers.IO + NonCancellable) {
         val clean = safe(id)
-        val remaining = allStates().map { it.activeAccountId }.filterNot { it == clean }
+        val remaining = allStates().filter { it.profileCreated }.map { it.activeAccountId }.filterNot { it == clean }
         if (remaining.isEmpty()) return@withContext null
         check(File(root, clean).deleteRecursively()) { "Could not remove this account." }
         stores.remove(clean)

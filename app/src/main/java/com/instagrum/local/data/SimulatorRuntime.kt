@@ -34,7 +34,8 @@ class SimulatorRuntime private constructor(context: Context) {
     private val background = Mutex()
     // A stop marker shares the FIFO with edits so a fast Home press cannot
     // checkpoint the previous draft before pending actions have run.
-    private val actions = Channel<Action?>(128)
+    private data class Pending(val owner: String?, val action: Action)
+    private val actions = Channel<Pending?>(128)
     private val mutableState = MutableStateFlow<AppState?>(null)
     val state = mutableState.asStateFlow()
     private val mutableError = MutableStateFlow<String?>(null)
@@ -52,14 +53,14 @@ class SimulatorRuntime private constructor(context: Context) {
 
     init {
         scope.launch {
-            for (action in actions) {
-                if (action == null) flush() else dispatch(action)
+            for (pending in actions) {
+                if (pending == null) flush() else dispatch(pending.action, pending.owner)
             }
         }
     }
 
-    fun enqueue(action: Action) {
-        if (!actions.trySend(action).isSuccess) {
+    fun enqueue(action: Action, owner: String? = state.value?.activeAccountId) {
+        if (!actions.trySend(Pending(owner, action)).isSuccess) {
             mutableError.value = "Too many pending actions. Please retry your last action."
         }
     }
@@ -115,18 +116,29 @@ class SimulatorRuntime private constructor(context: Context) {
         checkpoint = Checkpoint(job, wait)
     }
 
-    suspend fun dispatch(action: Action) = withContext(Dispatchers.Default) {
+    suspend fun dispatch(action: Action, owner: String? = null) = withContext(Dispatchers.Default) {
         load()
         mutex.withLock {
             val before = mutableState.value ?: return@withLock
             try {
                 val now = System.currentTimeMillis()
-                if (action is Action.SwitchAccount || action == Action.CreateAccount) {
+                // Late UI callbacks and queued edits belong only to the profile that emitted them.
+                if (owner != null && owner != before.activeAccountId) return@withLock
+                if (action is Action.CompleteProfile && before.profileCreated) return@withLock
+                if (action is Action.CreateAccount && (action.owner != before.activeAccountId ||
+                        before.accounts.size >= ACCOUNT_LIMIT || !before.profileCreated ||
+                        before.accounts.any { it.username.equals(action.profile.username, true) })) return@withLock
+                if (action is Action.SwitchAccount && action.id == before.activeAccountId) return@withLock
+                if (action is Action.SwitchAccount || action is Action.CreateAccount) {
                     writer.withLock {
                         repository.save(before)
                         val next = if (action is Action.SwitchAccount) repository.switch(action.id)
                             ?: error("Account unavailable")
-                        else repository.create("account-${UUID.randomUUID()}", InitialState.create(now))
+                        else {
+                            val setup = action as Action.CreateAccount
+                            val fresh = StateReducer.reduce(InitialState.create(now), Action.CompleteProfile(setup.profile), now, "")
+                            repository.create("account-${UUID.randomUUID()}", fresh)
+                        }
                         select(next)
                     }
                     if (wantsForeground) resume()

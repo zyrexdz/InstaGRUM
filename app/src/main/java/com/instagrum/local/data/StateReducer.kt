@@ -34,7 +34,7 @@ object StateReducer {
             is Action.LivePoll -> s.copy(activeLive = s.activeLive?.let { live ->
                 live.copy(room = live.room.copy(question = action.question.trim().take(100), voters = emptyMap()))
             })
-            is Action.SwitchAccount, Action.CreateAccount -> s
+            is Action.SwitchAccount, is Action.CreateAccount -> s
             is Action.CompleteProfile -> {
                 val base = if (action.keepContent) s else InitialState.create(now).copy(
                     activeAccountId = s.activeAccountId, accounts = s.accounts
