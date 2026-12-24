@@ -323,7 +323,17 @@ internal class SpeechBatch {
     private var lastAt = 0L
     fun add(text: String, now: Long) {
         val phrase = text.trim().takeLast(240)
-        if (phrase.isEmpty() || (phrase.equals(last, true) && now - lastAt < 8000)) return
+        if (phrase.isEmpty()) return
+        val recent = last.isNotBlank() && now - lastAt < 8000
+        if (recent && phrase.equals(last, true)) return
+        if (recent && phrase.startsWith(last, ignoreCase = true)) {
+            val extra = phrase.substring(last.length).trim()
+            if (extra.isNotEmpty()) pending = (pending + " " + extra).trim().takeLast(240)
+            last = phrase
+            lastAt = now
+            return
+        }
+        if (recent && last.startsWith(phrase, ignoreCase = true)) return
         last = phrase
         lastAt = now
         pending = (pending + " " + phrase).trim().takeLast(240)

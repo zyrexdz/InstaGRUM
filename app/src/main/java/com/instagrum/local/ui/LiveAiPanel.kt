@@ -229,7 +229,7 @@ internal fun LiveAiPanel(ai: AiControls, onActiveChange: (Boolean) -> Unit = {},
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Save tokens", style = MaterialTheme.typography.titleMedium)
-                    Text(if (ai.economy) "Up to 4 requests per minute" else "Faster · up to 10 requests per minute",
+                    Text(if (ai.economy) "Vision checks every 30s" else "Faster vision · every 18s",
                         style = MaterialTheme.typography.bodyMedium)
                 }
                 Switch(ai.economy, ai::updateEconomy)

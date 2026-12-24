@@ -279,4 +279,5 @@ data class AppState(
     val acknowledgedLikes: Long = 0L,
     val lastSimulationAt: Long = 0L,
     val community: Community = Community(),
+    val viralCooldownUntil: Long = 0L,
 )

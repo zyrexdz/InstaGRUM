@@ -29,6 +29,7 @@ internal fun englishSpeech(context: Context) = callbackFlow {
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
     }
     var restart: Job? = null
+    var partialJob: Job? = null
     var failures = 0
     var partial = ""
     fun listen(wait: Long) {
@@ -47,17 +48,27 @@ internal fun englishSpeech(context: Context) = callbackFlow {
     recognizer.setRecognitionListener(object : RecognitionListener {
         override fun onResults(results: Bundle?) {
             failures = 0
+            partialJob?.cancel()
             trySend(results.best().ifBlank { partial })
-            listen(200)
+            listen(220)
         }
         override fun onPartialResults(results: Bundle?) {
-            results.best().takeIf(String::isNotBlank)?.let { partial = it }
+            results.best().takeIf(String::isNotBlank)?.let { value ->
+                partial = value
+                // Emit a settled partial if the system is slow to deliver the final result.
+                partialJob?.cancel()
+                partialJob = launch {
+                    delay(850)
+                    if (partial.isNotBlank()) trySend(partial)
+                }
+            }
         }
         override fun onError(error: Int) {
             when (error) {
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH -> {
+                    partialJob?.cancel()
                     if (partial.isNotBlank()) trySend(partial)
-                    listen(450)
+                    listen(300)
                 }
                 SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
                     close(SpeechFailure("English (US) recognition is not available in your speech service."))
@@ -84,6 +95,7 @@ internal fun englishSpeech(context: Context) = callbackFlow {
     listen(0)
     awaitClose {
         restart?.cancel()
+        partialJob?.cancel()
         recognizer.cancel()
         recognizer.destroy()
     }

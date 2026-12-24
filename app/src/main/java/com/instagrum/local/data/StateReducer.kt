@@ -193,9 +193,10 @@ object StateReducer {
                 )
                 s.copy(
                     posts = listOf(post) + s.posts,
-                    engine = if (action.aiManaged && action.viralPotential >= 78 && !action.publishing?.profileOnly.orFalse())
+                    engine = if (action.aiManaged && action.viralPotential >= 78 && !action.publishing?.profileOnly.orFalse() && s.viralCooldownUntil <= now)
                         s.engine.copy(events = s.engine.events + ViralEvent(id, s.engine.elapsedSeconds, 1800.0, 2.2 + action.viralPotential / 40.0))
                     else s.engine,
+                    viralCooldownUntil = if (action.aiManaged && action.viralPotential >= 78 && !action.publishing?.profileOnly.orFalse() && s.viralCooldownUntil <= now) now + 4 * 60 * 60 * 1000L else s.viralCooldownUntil,
                     session = if (action.returnToGrid) UiSession() else UiSession(openPostId = id), draft = CreationDraft()
                 )
             }
