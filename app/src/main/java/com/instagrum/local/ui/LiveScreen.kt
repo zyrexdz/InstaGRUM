@@ -26,7 +26,6 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -281,9 +280,8 @@ private fun Chat(messages: List<Comment>, pinned: String?, select: (Comment) -> 
     LaunchedEffect(newest) {
         if (follow && !list.isScrollInProgress && rows.isNotEmpty()) list.scrollToItem(0)
     }
-    val fade = remember { Brush.verticalGradient(0f to Color.Transparent, .14f to Color.Black, 1f to Color.Black) }
-    LazyColumn(Modifier.fillMaxWidth().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-        .drawWithContent { drawContent(); drawRect(fade, blendMode = BlendMode.DstIn) }, state = list, reverseLayout = true, contentPadding = PaddingValues(top = 40.dp)) {
+    LazyColumn(Modifier.fillMaxWidth(), state = list, reverseLayout = true,
+        contentPadding = PaddingValues(top = 12.dp)) {
         if (messages.isEmpty()) item {
             Text("You're live. Give people a moment to join.", style = MaterialTheme.typography.bodyMedium)
         }

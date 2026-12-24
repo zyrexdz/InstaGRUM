@@ -67,6 +67,12 @@ class StudioTest {
             val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
             root.draw(Canvas(bitmap))
             val dir = File("build/studio").apply { mkdirs() }
+            if (name == "live-small" || name == "live") {
+                // A destination mask used to punch a transparent stripe through the preview.
+                for (y in 0 until bitmap.height) {
+                    assertEquals("Live background alpha at y=$y", 255, bitmap.getPixel(bitmap.width / 2, y) ushr 24)
+                }
+            }
             File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }
