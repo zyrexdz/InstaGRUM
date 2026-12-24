@@ -163,6 +163,7 @@ internal fun Listen(
                         observe = config::observe,
                         canCapture = { canSee() },
                         onVisionError = { ai.visionError = "Vision error: " + it.userMessage(config.host) },
+                        onSpeechCue = { send(Action.LiveCue(it)) },
                     )
                 } finally { ai.listening = false }
             }

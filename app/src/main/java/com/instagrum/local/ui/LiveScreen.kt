@@ -148,6 +148,11 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
                     Modifier.padding(12.dp).background(Scrim, RoundedCornerShape(10.dp)).padding(10.dp))
             }
             if (paused) Text("Activity paused", Modifier.padding(start = 14.dp), style = MaterialTheme.typography.labelMedium)
+            if (live.boostUntil > live.elapsedSeconds && live.boostLabel.isNotBlank()) {
+                Text(live.boostLabel + " boost active · " + live.viewers + " watching",
+                    Modifier.padding(start = 12.dp, top = 4.dp).background(Scrim, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp), fontSize = 12.sp)
+            }
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                 val short = maxHeight < (if (camera && cover == null) 466.dp else 370.dp)
 

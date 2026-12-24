@@ -31,12 +31,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.instagrum.local.live.AiSettingsStore
+import com.instagrum.local.live.LiveAi
 import com.instagrum.local.model.*
 import kotlin.math.roundToInt
 
@@ -56,6 +59,7 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
     var recordProgress by remember { mutableFloatStateOf(0f) }
     var closeFriends by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
+    val appContext = LocalContext.current.applicationContext
 
     val story = draft.mode == 1
     val live = draft.mode == 2
@@ -126,17 +130,30 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
                 draft.overlay.copy(closeFriends = closeFriends)
             )
         )
-        else onAction(
-            Action.CreatePost(
-                draft.media.copy(kind = if (reel) MediaKind.REEL else draft.media.kind),
-                draft.caption,
-                draft.location,
-                0,
-                0,
-                0,
-                35, returnToGrid = true, publishing = draft.publishing
+        else {
+            val saved = runCatching { AiSettingsStore(appContext.noBackupFilesDir).load() }.getOrNull()
+            val ai = saved?.let { LiveAi(it.provider, it.key, it.model, it.endpoint, it.economy, it.visionModel) }
+                ?.takeIf { it.valid }
+            val scored = if (ai != null) runCatching {
+                ai.evaluatePost(draft.caption, draft.location, reel, state.profile.followers,
+                    draft.publishing.tag + draft.publishing.poll + draft.publishing.prompt)
+            }.getOrNull() else null
+            onAction(
+                Action.CreatePost(
+                    draft.media.copy(kind = if (reel) MediaKind.REEL else draft.media.kind),
+                    draft.caption,
+                    draft.location,
+                    scored?.likes ?: 0,
+                    scored?.comments?.toLong() ?: 0,
+                    scored?.views ?: 0,
+                    scored?.viralPotential ?: 35,
+                    returnToGrid = true,
+                    publishing = draft.publishing,
+                    aiComments = scored?.sampleComments.orEmpty(),
+                    aiManaged = scored != null,
+                )
             )
-        )
+        }
     }
     val composing = draft.stage == "editor" && !story && !live
     InstaTheme((!composing && !browsing) || state.settings.darkMode) {

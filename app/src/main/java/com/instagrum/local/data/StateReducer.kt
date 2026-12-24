@@ -3,9 +3,11 @@ package com.instagrum.local.data
 import com.instagrum.local.model.*
 import com.instagrum.local.simulation.CommentGenerator
 import com.instagrum.local.simulation.GrowthPresets
+import com.instagrum.local.simulation.LiveGrowth
 
 object StateReducer {
     private const val LIMIT = 9_000_000_000_000L
+    private fun Boolean?.orFalse() = this == true
     private fun Long.stat() = coerceIn(0, LIMIT)
     private fun AppState.addAudienceReplies(replies: List<Action.AudienceReply>, now: Long, id: String): AppState {
         val live = activeLive ?: return this
@@ -164,7 +166,11 @@ object StateReducer {
             is Action.SetSeed -> s.copy(engine = s.engine.copy(seed = if (action.seed == 0L) 814729L else action.seed))
 
             is Action.CreatePost -> {
-                val sample = (0 until action.comments.coerceIn(0, 60).toInt()).map {
+                val sample = if (action.aiComments.isNotEmpty()) {
+                    action.aiComments.take(20).mapIndexed { index, text ->
+                        Comment("$id-ai-$index", CommentGenerator.person(Math.floorMod(id.hashCode() + index * 37, 1_900_000)), text.take(180), now + index * 617L)
+                    }
+                } else (0 until action.comments.coerceIn(0, 60).toInt()).map {
                     CommentGenerator.generate(
                         now + it * 817L,
                         now,
@@ -185,7 +191,13 @@ object StateReducer {
                     viralPotential = action.viralPotential.coerceIn(0, 100),
                     publishedAtSimulation = s.engine.elapsedSeconds
                 )
-                s.copy(posts = listOf(post) + s.posts, session = if (action.returnToGrid) UiSession() else UiSession(openPostId = id), draft = CreationDraft())
+                s.copy(
+                    posts = listOf(post) + s.posts,
+                    engine = if (action.aiManaged && action.viralPotential >= 78 && !action.publishing?.profileOnly.orFalse())
+                        s.engine.copy(events = s.engine.events + ViralEvent(id, s.engine.elapsedSeconds, 1800.0, 2.2 + action.viralPotential / 40.0))
+                    else s.engine,
+                    session = if (action.returnToGrid) UiSession() else UiSession(openPostId = id), draft = CreationDraft()
+                )
             }
 
             is Action.CreateStory -> s.copy(
@@ -337,7 +349,9 @@ object StateReducer {
 
             is Action.StartLive -> {
                 val config = action.config.validated()
-                if (s.activeLive != null) s.copy(session = s.session.copy(screen = "live")) else s.copy(
+                if (s.activeLive != null) s.copy(session = s.session.copy(screen = "live")) else {
+                    val cue = LiveGrowth.fromTitle(config.title)
+                    s.copy(
                     activeLive = LiveSession(
                         id,
                         config,
@@ -346,9 +360,14 @@ object StateReducer {
                             memories = s.community.memories),
                         viewers = config.startingViewers,
                         peakViewers = config.startingViewers,
-                        seed = now
+                        seed = now,
+                        boostUntil = if (cue != null) cue.duration else 0.0,
+                        boostStrength = cue?.strength ?: 0.0,
+                        boostDuration = cue?.duration ?: 180.0,
+                        boostLabel = cue?.label.orEmpty(),
                     ), session = UiSession(screen = "live")
                 )
+                }
             }
 
             Action.StopLive -> s.copy(
@@ -367,6 +386,19 @@ object StateReducer {
 
             is Action.AudienceReply -> s.addAudienceReplies(listOf(action), now, id)
             is Action.AudienceReplies -> s.addAudienceReplies(action.replies, now, id)
+
+            is Action.LiveCue -> s.copy(activeLive = s.activeLive?.let { live ->
+                val cue = LiveGrowth.detect(action.text) ?: return@let live
+                val elapsed = live.elapsedSeconds
+                val activeRemaining = (live.boostUntil - elapsed).coerceAtLeast(0.0)
+                val stronger = cue.strength >= live.boostStrength || activeRemaining < 30.0
+                if (!stronger) live else live.copy(
+                    boostUntil = elapsed + cue.duration,
+                    boostStrength = cue.strength,
+                    boostDuration = cue.duration,
+                    boostLabel = cue.label,
+                )
+            })
 
             is Action.LiveAiMode -> s.copy(activeLive = s.activeLive?.let { live ->
                 val enabling = action.enabled && !live.aiAudience

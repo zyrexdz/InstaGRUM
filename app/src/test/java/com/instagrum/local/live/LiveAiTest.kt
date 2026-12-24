@@ -268,4 +268,40 @@ class LiveAiTest {
         assertEquals("two", updated.chat.single().person.id)
         assertFalse(updated.chat.single().own)
     }
+
+    @Test fun growthCuesAndFollowerScaledBoost() {
+        assertEquals("Giveaway", com.instagrum.local.simulation.LiveGrowth.detect("should I giveaway a PS5?")?.label)
+        assertEquals("Live shared", com.instagrum.local.simulation.LiveGrowth.detect("I posted the live link on YouTube")?.label)
+        val settings = GrowthPresets.settings(GrowthPreset.MEDIUM)
+        val base = LiveSession("same", LiveConfig(durationMinutes = 5, maxViewers = 200_000), 0, seed = 42)
+        var normal = base
+        var boosted = base.copy(boostUntil = 210.0, boostDuration = 210.0, boostStrength = 2.4, boostLabel = "Giveaway")
+        repeat(150) {
+            normal = LivestreamEngine.step(normal, 1.0, settings, it * 1000L, accountFollowers = 50_000)
+            boosted = LivestreamEngine.step(boosted, 1.0, settings, it * 1000L, accountFollowers = 50_000)
+        }
+        assertTrue(boosted.peakViewers > normal.peakViewers)
+        val started = StateReducer.reduce(AppState(profile = AppState().profile.copy(followers = 50_000)),
+            Action.StartLive(LiveConfig(title = "PS5 giveaway tonight")), 0, "live")
+        assertEquals("Giveaway", started.activeLive!!.boostLabel)
+        val neutral = StateReducer.reduce(AppState(), Action.StartLive(LiveConfig(title = "Morning chat")), 0, "live")
+        assertEquals("", neutral.activeLive!!.boostLabel)
+        val cued = StateReducer.reduce(neutral, Action.LiveCue("I shared the link on YouTube"), 1000, "cue")
+        assertEquals("Live shared", cued.activeLive!!.boostLabel)
+    }
+
+    @Test fun aiPostScoringAndViralSeed() {
+        val ai = LiveAi(Provider.Custom, "test", "model", "https://local.example/chat", true)
+        val result = ai.parsePostResult("""{"choices":[{"message":{"content":"{\"appeal\":91,\"likes\":5000,\"comments\":40,\"views\":90000,\"commentLines\":[\"this is huge\",\"when is it out?\"]}"}}]}""", 1000)
+        assertEquals(91, result.viralPotential)
+        assertTrue(result.likes <= 630)
+        assertEquals(listOf("this is huge", "when is it out?"), result.sampleComments)
+        val state = StateReducer.reduce(AppState(profile = AppState().profile.copy(followers = 1000)),
+            Action.CreatePost(Media(artwork = 1), "Big announcement", "", result.likes, result.comments.toLong(), result.views,
+                result.viralPotential, aiComments = result.sampleComments, aiManaged = true), 10, "post")
+        val post = state.posts.single()
+        assertEquals(2, post.comments.size)
+        assertEquals("this is huge", post.comments.first().text)
+        assertTrue(state.engine.events.any { it.postId == post.id })
+    }
 }

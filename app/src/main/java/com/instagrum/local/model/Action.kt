@@ -26,7 +26,8 @@ sealed interface Action {
     data class CreatePost(
         val media: Media, val caption: String, val location: String,
         val likes: Long, val comments: Long, val views: Long, val viralPotential: Int,
-        val returnToGrid: Boolean = false, val publishing: Publishing? = null
+        val returnToGrid: Boolean = false, val publishing: Publishing? = null,
+        val aiComments: List<String> = emptyList(), val aiManaged: Boolean = false,
     ) : Action
 
     data class CreateStory(
@@ -69,6 +70,7 @@ sealed interface Action {
     data class AudienceReply(val liveId: String, val viewerId: String, val text: String) : Action
     data class AudienceReplies(val replies: List<AudienceReply>) : Action
     data class LiveAiMode(val enabled: Boolean) : Action
+    data class LiveCue(val text: String) : Action
     data class LiveComment(val text: String) : Action
     data object ReadEvents : Action
     data object Refresh : Action

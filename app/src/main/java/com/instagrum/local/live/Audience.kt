@@ -32,6 +32,7 @@ internal suspend fun audienceLoop(
     observe: suspend (ByteArray) -> String = { "" },
     canCapture: () -> Boolean = { false },
     onVisionError: (Throwable) -> Unit = {},
+    onSpeechCue: (String) -> Unit = {},
 ): Unit = coroutineScope {
     // Collect while requests run, but keep only one bounded batch, never a backlog.
     val batch = SpeechBatch()
@@ -48,6 +49,7 @@ internal suspend fun audienceLoop(
     val speechJob = launch {
         speech.collect { words ->
             lastSpeechAt = now()
+            onSpeechCue(words)
             if (room().viewers > 0) {
                 batch.add(words, now())
                 speechDirty = true

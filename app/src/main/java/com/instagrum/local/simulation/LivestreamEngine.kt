@@ -65,9 +65,12 @@ object LivestreamEngine {
         val sessionAppeal = .72 + (s.id.hashCode().toLong().and(0x7fffffff) % 1000) / 1450.0
 
         val drift = .78 + .3 * sin(elapsed / 190.0) + .12 * sin(elapsed / 47.0)
+        val boostRemaining = (s.boostUntil - elapsed).coerceIn(0.0, s.boostDuration.coerceAtLeast(1.0))
+        val boostFraction = if (s.boostUntil > elapsed) boostRemaining / s.boostDuration.coerceAtLeast(1.0) else 0.0
+        val eventBoost = if (boostFraction > 0.0) 1.0 + s.boostStrength * (0.4 + 0.6 * boostFraction) else 1.0
         val naturalCapacity = maxOf(
             configuredCapacity.toDouble(),
-            (followerCapacity + discoveryCapacity) * sessionAppeal * drift *
+            (followerCapacity + discoveryCapacity) * sessionAppeal * drift * eventBoost *
                     settings.liveViewerMultiplier.coerceAtLeast(0.0)
         )
         val timing = HumanTiming(rng, s.carry)
@@ -95,7 +98,7 @@ object LivestreamEngine {
         val surge =
             if (surgeUntil > elapsed) 1 + 3 * sin(PI * ((surgeUntil - elapsed) / 180).coerceIn(0.0, 1.0)) else 1.0
 
-        val ramp = if (elapsed < 4) 0.0 else (1 - exp(-(elapsed - 4) / 55))
+        val ramp = if (elapsed < 4) 0.0 else (1 - exp(-(elapsed - 4) / 55)) * (1.0 + 0.35 * boostFraction)
         val lateFade = (1 - .6 * (elapsed / (c.durationMinutes * 60.0)).pow(3)).coerceAtLeast(.25)
         val hypeActive = s.hypeUntil > elapsed
         val hype = if (hypeActive) 1 + 0.8 * sin(PI * ((s.hypeUntil - elapsed) / 150.0).coerceIn(0.0, 1.0)) else 1.0
