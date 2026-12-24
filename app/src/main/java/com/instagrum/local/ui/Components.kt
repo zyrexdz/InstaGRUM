@@ -14,7 +14,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontFamily
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,26 +38,14 @@ import com.instagrum.local.model.*
 import java.text.NumberFormat
 import java.util.Locale
 
-val StoryGradient = Brush.linearGradient(
-    listOf(
-        Color(0xFFFEDA75),
-        Color(0xFFFA7E1E),
-        Color(0xFFD62976),
-        Color(0xFF962FBF),
-        Color(0xFF4F5BD5)
-    )
-)
-private val RingStops = listOf(
-    Color(0xFFFEDA75), Color(0xFFFA7E1E), Color(0xFFD62976),
-    Color(0xFF962FBF), Color(0xFF4F5BD5), Color(0xFFFEDA75)
-)
+val StoryGradient = Brush.linearGradient(listOf(Color(0xFFFFCF54), Color(0xFFFF4138), Color(0xFFE00091), Color(0xFF8D37F6)))
 val HeartColor = Color(0xFFFF3040)
 
 fun Modifier.storyRing(unseen: Boolean, stroke: Dp = 2.5.dp): Modifier = drawBehind {
     val width = stroke.toPx()
     val radius = size.minDimension / 2 - width / 2
-    if (unseen) drawCircle(Brush.sweepGradient(RingStops), radius, style = Stroke(width))
-    else drawCircle(IgSeenRing, radius, style = Stroke(width))
+    if (unseen) drawCircle(StoryGradient, radius, style = Stroke(width))
+    else drawCircle(Color(0x667F7F7F), radius, style = Stroke(width))
 }
 
 @Composable
@@ -122,28 +114,36 @@ fun AvatarFromProfile(profile: Profile, modifier: Modifier = Modifier.size(86.dp
             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                Icons.Default.Person,
-                "Add a profile photo",
-                Modifier.fillMaxSize(.7f),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Icon(Icons.Default.Person, null, Modifier.fillMaxSize(.7f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
 fun AnimatedNumber(value: Long, modifier: Modifier = Modifier, size: androidx.compose.ui.unit.TextUnit = 16.sp, uppercase: Boolean = false) {
-    AnimatedContent(
-        formatCount(value, uppercase),
-        transitionSpec = {
-            (slideInVertically(Motion.enter()) { it / 2 } + fadeIn(Motion.quick()))
-                .togetherWith(slideOutVertically(Motion.quick()) { -it / 2 } + fadeOut(Motion.quick()))
-        },
-        label = "stat",
-        modifier = modifier
-    ) {
-        Text(it, fontSize = size, fontWeight = FontWeight.Bold, maxLines = 1)
+    val latest by rememberUpdatedState(value)
+    var visible by remember { mutableLongStateOf(value) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { latest }.collect {
+            if (visible != latest) {
+                visible = latest
+                delay(240)
+            }
+        }
+    }
+    val digits = remember(visible, uppercase) { formatCount(visible, uppercase) }
+    Row(modifier.clearAndSetSemantics { contentDescription = value.toString() }) {
+        digits.forEachIndexed { i, digit ->
+            key(digits.length - i) {
+                AnimatedContent(digit, transitionSpec = {
+                    slideInVertically(Motion.tab()) { it / 2 } + fadeIn(Motion.quick()) togetherWith
+                        slideOutVertically(Motion.tab()) { -it / 2 } + fadeOut(Motion.quick())
+                }, label = "counter wheel") {
+                    Text(it.toString(), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), fontSize = size,
+                        lineHeight = size * 1.22f, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+        }
     }
 }
 
@@ -189,58 +189,68 @@ fun SectionTitle(title: String, action: String? = null, onAction: (() -> Unit)? 
 
 @Composable
 fun BottomNav(state: AppState, onAction: (Action) -> Unit) {
-    val selected = state.session.tab
-    val newFollowers = (state.profile.followers - state.acknowledgedFollowers).coerceAtLeast(0)
-    val newLikes = (state.posts.sumOf { it.likes } - state.acknowledgedLikes).coerceAtLeast(0)
-    val totalNew = newFollowers + newLikes
-    Surface(color = MaterialTheme.colorScheme.background) {
-        Column {
-            HorizontalDivider(thickness = .5.dp)
-            Row(
-                Modifier.fillMaxWidth().navigationBarsPadding().height(56.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                listOf(
-                    "notifications" to Icons.Default.FavoriteBorder,
-                    "create" to Icons.Default.AddBox,
-                    "profile" to Icons.Default.Person
-                ).forEach { (tab, icon) ->
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        IconButton(onClick = {
-                            onAction(Action.Navigate(tab = tab))
-                            if (tab == "notifications") onAction(Action.ReadEvents)
-                        }) {
-                            Icon(
-                                icon,
-                                tab,
-                                Modifier.size(25.dp),
-                                tint = if (selected == tab) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+    val active = if (state.session.tab == "home") "profile" else state.session.tab
+    val newest = state.activity.firstOrNull { !it.read }
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.background(colors.background)) {
+        HorizontalDivider(thickness = .5.dp)
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(52.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            listOf("notifications", "search", "create", "reels", "profile").forEach { tab ->
+                val current = active == tab
+                Box(Modifier.weight(1f).fillMaxHeight().semantics { selected = current }
+                    .clickable { onAction(Action.Navigate(tab = tab)) }, contentAlignment = Alignment.Center) {
+                    when (tab) {
+                        "notifications" -> {
+                            Icon(if (current) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                "Activity", Modifier.size(26.dp))
+                            if (newest != null) Box(Modifier.offset(y = 18.dp).size(6.dp)
+                                .background(HeartColor, CircleShape).semantics { contentDescription = "Unread activity" })
                         }
-
-                        AnimatedContent(
-                            targetState = if (tab == "notifications") totalNew else 0L,
-                            transitionSpec = { scaleIn(spring(dampingRatio = .5f)) + fadeIn() togetherWith scaleOut() + fadeOut() },
-                            label = "new-activity",
-                            modifier = Modifier.align(Alignment.Center).offset(x = 15.dp, y = (-11).dp)
-                        ) { count ->
-                            if (count > 0) Text(
-                                "+${formatCount(count)}",
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .background(HeartColor, RoundedCornerShape(50))
-                                    .padding(horizontal = 5.dp, vertical = 2.dp)
-                            )
-                        }
+                        "search" -> Icon(Icons.Default.Search, "Search", Modifier.size(28.dp))
+                        "create" -> Box(Modifier.size(23.dp).border(2.dp, colors.onBackground, RoundedCornerShape(7.dp)),
+                            contentAlignment = Alignment.Center) { Icon(Icons.Default.Add, tab, Modifier.size(20.dp)) }
+                        "reels" -> ReelIcon("Watch reels", current)
+                        else -> AvatarFromProfile(state.profile, Modifier.size(27.dp).semantics { contentDescription = "Profile" }
+                            .then(if (current) Modifier.border(1.6.dp, colors.onBackground, CircleShape).padding(3.dp) else Modifier))
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+fun ReelIcon(label: String, active: Boolean = false) {
+    val tint = LocalContentColor.current
+    val bg = MaterialTheme.colorScheme.background
+    Canvas(Modifier.size(23.dp).semantics { contentDescription = label }) {
+        val w = size.width
+        val line = if (active) bg else tint
+        val radius = androidx.compose.ui.geometry.CornerRadius(.25f * w)
+        if (active) drawRoundRect(tint, cornerRadius = radius)
+        drawRoundRect(tint, cornerRadius = radius, style = Stroke(.075f * w))
+        drawLine(line, Offset(0f, .29f*w), Offset(w, .29f*w), .072f*w)
+        for (x in listOf(.23f, .57f)) drawLine(line, Offset(x*w, 0f), Offset((x+.18f)*w, .29f*w), .07f*w)
+        drawPath(Path().apply {
+            moveTo(.4f*w, .45f*w); lineTo(.71f*w, .63f*w); lineTo(.4f*w, .81f*w); close()
+        }, line)
+    }
+}
+
+@Composable
+fun ShareText(title: String, text: String, dismiss: () -> Unit) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = {
+        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Only this text will be copied to the clipboard. No photo or video is included.",
+                style = MaterialTheme.typography.bodyMedium)
+            HorizontalDivider()
+            Text(text)
+        }
+    }, confirmButton = { TextButton(onClick = {
+        clipboard.setText(androidx.compose.ui.text.AnnotatedString(text)); dismiss()
+    }) { Text("Copy text") } }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
 }
 
 @Composable

@@ -2,6 +2,9 @@ package com.instagrum.local.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -29,8 +32,13 @@ import com.instagrum.local.model.*
 @Composable
 fun ReelsScreen(state: AppState, onAction: (Action) -> Unit) {
     val reels = state.posts.filter { it.media.kind != MediaKind.IMAGE }
+    var comments by rememberSaveable { mutableStateOf<String?>(null) }
+    var paused by remember { mutableStateOf(false) }
     val pager = rememberPagerState { reels.size }
     AppScaffold(state, onAction) { padding ->
+        reels.firstOrNull { it.id == comments }?.let { post ->
+            CommentsSheet(state, post, onAction) { comments = null }
+        }
         if (reels.isEmpty()) Column(
             Modifier.fillMaxSize().padding(padding),
             verticalArrangement = Arrangement.Center,
@@ -44,11 +52,17 @@ fun ReelsScreen(state: AppState, onAction: (Action) -> Unit) {
             }) { Text("Create a reel") }
         } else VerticalPager(pager, Modifier.fillMaxSize().padding(padding), key = { reels[it].id }) { page ->
             val post = reels[page]
-            Box(Modifier.fillMaxSize().background(Color.Black)) {
+            Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(post.id) {
+                    detectTapGestures(onPress = {
+                        paused = true
+                        try { tryAwaitRelease() } finally { paused = false }
+                    }, onDoubleTap = { onAction(Action.LikePost(post.id, onlyLike = true)) })
+                }) {
                 MediaContent(
                     post.media,
                     Modifier.fillMaxSize(),
-                    playVideo = page == pager.settledPage,
+                    playVideo = page == pager.settledPage && state.session.openPostId == null,
+                    paused = comments != null || paused,
                     controls = false
                 )
                 Box(
@@ -98,7 +112,7 @@ fun ReelsScreen(state: AppState, onAction: (Action) -> Unit) {
                         )
                     }
                     Text(formatCount(post.likes), color = Color.White)
-                    IconButton(onClick = { onAction(Action.OpenPost(post.id)) }) {
+                    IconButton(onClick = { comments = post.id }) {
                         Icon(
                             Icons.Default.ChatBubbleOutline,
                             "Open reel comments",
@@ -123,11 +137,12 @@ fun ReelsScreen(state: AppState, onAction: (Action) -> Unit) {
 fun NotificationsScreen(state: AppState, onAction: (Action) -> Unit) {
     var selected by remember { mutableStateOf<FakePerson?>(null) }
     val now = System.currentTimeMillis()
-    val groups = state.activity.groupBy {
+    val groups = remember(state.activity, now / 60000) { state.activity.groupBy {
         when {
             now - it.createdAt < 86400000 -> "Today"
             now - it.createdAt < 7 * 86400000L -> "This week"
             else -> "Earlier"
+        }
         }
     }
     AppScaffold(state, onAction) { padding ->
@@ -166,14 +181,14 @@ fun NotificationsScreen(state: AppState, onAction: (Action) -> Unit) {
                         ?: state.stories.find { it.id == event.storyId }?.media
                     Row(
                         Modifier.animateItem().fillMaxWidth()
-                            .background(if (event.read) Color.Transparent else ActionBlue.copy(alpha = .07f))
+                            .background(if (event.read) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = .07f))
                             .clickable {
                                 onAction(Action.OpenActivity(event.id))
                                 if (event.kind == InteractionKind.FOLLOW) selected = person
                             }.padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Avatar(person, Modifier.size(46.dp).clickable { selected = person })
+                        Avatar(person, Modifier.size(48.dp).clickable { selected = person })
                         Spacer(Modifier.width(12.dp))
                         Text(buildAnnotatedString {
                             withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(person.username) }
@@ -188,6 +203,7 @@ fun NotificationsScreen(state: AppState, onAction: (Action) -> Unit) {
                         }, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.width(10.dp))
                         if (event.kind == InteractionKind.FOLLOW) Button(
+                            colors = if (person.followed) ButtonDefaults.filledTonalButtonColors() else actionColors(),
                             onClick = { onAction(Action.Follow(person.id)) },
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(12.dp, 5.dp)
@@ -216,7 +232,7 @@ fun PersonRow(person: FakePerson, onAction: (Action) -> Unit, onOpen: () -> Unit
             )
         }
         Button(
-            onClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onAction(Action.Follow(person.id)) },
+            onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onAction(Action.Follow(person.id)) },
             shape = RoundedCornerShape(8.dp),
             contentPadding = PaddingValues(14.dp, 5.dp)
         ) {
@@ -257,26 +273,11 @@ fun PeopleSheet(
 @Composable
 fun PersonSheet(state: AppState, original: FakePerson, onAction: (Action) -> Unit, onDismiss: () -> Unit) {
     val person = state.people.find { it.id == original.id } ?: original
-    val seed = person.id.hashCode().toLong().and(0x7fffffff)
-    val bios = listOf(
-        "little moments, big memories",
-        "coffee first ☕",
-        "somewhere outside 🌿",
-        "creating as I go",
-        "less scrolling, more living",
-        "film • music • late nights",
-        "just here for the good stuff",
-        "one day at a time"
-    )
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Avatar(person, Modifier.size(80.dp)); Spacer(Modifier.width(18.dp))
-                Stat("followers", 80 + seed % 3200, Modifier.weight(1f)); Stat(
-                "following",
-                60 + seed % 800,
-                Modifier.weight(1f)
-            )
+                Text(if (person.followsYou) "Follows you" else "Audience member")
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(person.username, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -284,10 +285,10 @@ fun PersonSheet(state: AppState, original: FakePerson, onAction: (Action) -> Uni
                     Icons.Default.Verified,
                     "Simulated verified badge",
                     Modifier.padding(start = 6.dp).size(18.dp),
-                    tint = ActionBlue
+                    tint = MaterialTheme.colorScheme.primary
                 )
             }
-            Text("${person.displayName}\n${bios[(seed % bios.size).toInt()]}")
+            Text(person.displayName)
             Text(
                 "Fictional profile",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -298,14 +299,32 @@ fun PersonSheet(state: AppState, original: FakePerson, onAction: (Action) -> Uni
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp)
             ) { Text(if (person.followed) "Unfollow" else "Follow") }
-            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                repeat(3) {
-                    MediaContent(
-                        Media(artwork = (seed % 9).toInt() + it),
-                        Modifier.weight(1f).aspectRatio(1f)
-                    )
+        }
+    }
+}
+
+@Composable
+fun LocalSearch(state: AppState, onAction: (Action) -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var selected by remember { mutableStateOf<FakePerson?>(null) }
+    val people = remember(state.people, query) {
+        state.people.filter { it.username.contains(query.trim(), true) || it.displayName.contains(query.trim(), true) }
+    }
+    AppScaffold(state, onAction) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+            TextField(query, { query = it.take(80) }, Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                singleLine = true, placeholder = { Text("Search your audience") },
+                leadingIcon = { Icon(Icons.Default.Search, null) }, shape = RoundedCornerShape(12.dp),
+                colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent))
+            LazyColumn {
+                items(people, key = { it.id }) { person -> PersonRow(person, onAction) { selected = person } }
+                if (people.isEmpty()) item {
+                    Text(if (query.isBlank()) "People who interact with you will appear here." else "No results",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
     }
+    selected?.let { PersonSheet(state, it, onAction) { selected = null } }
 }

@@ -46,6 +46,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
             InstaTheme(state?.settings?.darkMode ?: true) {
+                val current = state?.session
+                val darkBars = state?.settings?.darkMode != false || current?.openStoryId != null ||
+                    current?.screen in listOf("live", "create") || current?.tab == "create"
+                SideEffect {
+                    androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !darkBars
+                        isAppearanceLightNavigationBars = !darkBars
+                    }
+                }
                 MediaProvider {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         val value = state

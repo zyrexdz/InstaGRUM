@@ -69,7 +69,12 @@ fun CameraCapture(
         )
     }
     var problem by remember { mutableStateOf<String?>(null) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permitted = it }
+    var denied by remember { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        permitted = it
+        denied = !it
+        problem = null
+    }
     val previewView = remember {
         PreviewView(context).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE; scaleType =
@@ -189,13 +194,17 @@ fun CameraCapture(
         } else Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(36.dp)) {
             Text("Capture a moment", color = Color.White, style = MaterialTheme.typography.titleLarge)
             Text(
-                "Camera access is optional. Photos stay on this device.",
+                if (denied) "Camera access was denied. Choose from your gallery or allow Camera in Android settings."
+                else "Camera access is optional. You can also choose from your gallery.",
                 color = Color.White.copy(alpha = .6f),
                 modifier = Modifier.padding(vertical = 12.dp)
             )
-            Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) { Text("Enable camera") }
+            Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }, colors = actionColors()) {
+                Text(if (denied) "Try again" else "Enable camera")
+            }
         }
-        problem?.let { Text(it, color = Color.White, modifier = Modifier.padding(36.dp)) }
+        if (permitted) problem?.let { Text(it, color = Color.White,
+            modifier = Modifier.padding(36.dp).background(Scrim).padding(12.dp)) }
     }
     LaunchedEffect(captureRequest) {
         if (captureRequest > 0) {

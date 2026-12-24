@@ -74,7 +74,7 @@ fun MediaContent(
             else -> {
                 SubcomposeAsyncImage(
                     model = remember(source, video) {
-                        ImageRequest.Builder(context).data(uri).crossfade(160).apply {
+                        ImageRequest.Builder(context).data(uri).apply {
                             if (video) decoderFactory(VideoFrameDecoder.Factory())
                         }.build()
                     },
@@ -117,7 +117,8 @@ private fun LocalVideo(uri: Uri, paused: Boolean, controls: Boolean) {
         onDispose { lifecycle.removeObserver(observer) }
     }
     if (!foreground) return
-    val player = remember(uri) {
+    var attempt by remember(uri) { mutableIntStateOf(0) }
+    val player = remember(uri, attempt) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(uri))
             repeatMode = Player.REPEAT_MODE_ONE
@@ -143,11 +144,10 @@ private fun LocalVideo(uri: Uri, paused: Boolean, controls: Boolean) {
         modifier = Modifier.fillMaxSize(),
     )
     if (problem != null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(
-            problem!!,
-            color = Color.White,
-            modifier = Modifier.padding(20.dp)
-        )
+        Column(Modifier.background(Scrim).padding(20.dp)) {
+            Text(problem!!, color = Color.White)
+            TextButton(onClick = { problem = null; attempt++ }) { Text("Retry") }
+        }
     }
     if (controls) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
         Row(Modifier.padding(8.dp)) {
@@ -179,7 +179,7 @@ fun PrivateMediaPicker(
     onSelected: (Media) -> Unit,
     label: String = "Import from device",
     compact: Boolean = false,
-    mixed: Boolean = false
+    mixed: Boolean = false, shutter: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -215,8 +215,9 @@ fun PrivateMediaPicker(
         )
     }
     if (compact) {
-        IconButton(onClick = launch, enabled = !importing, modifier = Modifier.size(48.dp)) {
+        IconButton(onClick = launch, enabled = !importing, modifier = Modifier.size(if (shutter) 76.dp else 48.dp)) {
             if (importing) CircularProgressIndicator(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp)
+            else if (shutter) Icon(Icons.Default.VideoLibrary, "Import a reel", Modifier.size(36.dp), tint = Color.White)
             else Icon(Icons.Default.PhotoLibrary, "Open gallery", Modifier.size(28.dp), tint = Color.White)
         }
         error?.let { message ->

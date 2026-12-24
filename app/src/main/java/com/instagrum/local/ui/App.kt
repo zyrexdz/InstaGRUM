@@ -1,10 +1,14 @@
 package com.instagrum.local.ui
 
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,24 +55,29 @@ fun InstaApp(state: AppState, onAction: (Action) -> Unit, backup: BackupActions?
             else -> onAction(Action.Navigate())
         }
     }
-    val route = when {
-        session.openStoryId != null -> "story:${session.openStoryId}"
-        session.openPostId != null -> "post:${session.openPostId}"
-        session.screen != "main" -> session.screen
-        else -> session.tab
-    }
-    AnimatedContent(route, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "navigation") { destination ->
-        when {
-            destination.startsWith("story:") -> StoryViewer(state, destination.removePrefix("story:"), onAction)
-            destination.startsWith("post:") -> PostDetail(state, destination.removePrefix("post:"), onAction)
-            destination == "settings" -> SettingsScreen(state, onAction, backup)
-            destination == "create" -> CreateScreen(state, onAction)
-            destination == "live" -> LiveScreen(state, onAction)
-            destination == "history" -> LiveHistory(state, onAction)
-            destination == "archive" -> StoryArchive(state, onAction)
-            destination == "reels" || destination == "explore" -> ReelsScreen(state, onAction)
-            destination == "notifications" -> NotificationsScreen(state, onAction)
-            else -> ProfileScreen(state, onAction)
+    key(state.activeAccountId) {
+        val route = when {
+            session.openStoryId != null -> "story"
+            session.screen != "main" -> session.screen
+            session.tab == "home" -> "profile"
+            else -> session.tab
+        }
+        val flight = remember { Flight() }
+        val milestone = audienceMilestone(state.profile.followers, route == "profile" && session.openPostId == null)
+        Box(Modifier.fillMaxSize()) {
+            when (route) {
+                "story" -> StoryViewer(state, session.openStoryId!!, onAction)
+                "settings" -> SettingsScreen(state, onAction, backup)
+                "create" -> CreateScreen(state, onAction, flight)
+                "live" -> LiveScreen(state, onAction)
+                "history" -> LiveHistory(state, onAction)
+                "archive" -> StoryArchive(state, onAction)
+                "reels", "explore" -> ReelsScreen(state, onAction)
+                "search" -> LocalSearch(state, onAction)
+                "notifications" -> NotificationsScreen(state, onAction)
+                else -> ProfileScreen(state, onAction, flight, milestone)
+            }
+            if (route != "story") PhotoOverlay(state, onAction, flight)
         }
     }
 }
@@ -79,7 +88,7 @@ private fun AccountSwitcher(state: AppState, onAction: (Action) -> Unit, dismiss
         onDismissRequest = dismiss,
         title = { Text("Accounts") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 state.accounts.forEach { account ->
                     Surface(
                         onClick = {
@@ -120,16 +129,9 @@ private fun AccountSwitcher(state: AppState, onAction: (Action) -> Unit, dismiss
 
 @Composable
 private fun ProfileStat(value: Long, label: String, modifier: Modifier = Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.Start) {
+    Column(modifier.heightIn(min = 48.dp), horizontalAlignment = Alignment.Start) {
         AnimatedNumber(value, size = 16.sp, uppercase = true)
-        Spacer(Modifier.height(2.dp))
-        Text(
-            label,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Normal,
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 1
-        )
+        Text(label, fontSize = 13.sp)
     }
 }
 
@@ -137,7 +139,7 @@ private fun ProfileStat(value: Long, label: String, modifier: Modifier = Modifie
 private fun ProfileButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        modifier = modifier.height(32.dp),
+        modifier = modifier.padding(vertical = 6.dp).heightIn(min = 36.dp),
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceVariant
     ) {
@@ -158,7 +160,10 @@ fun AppScaffold(state: AppState, onAction: (Action) -> Unit, content: @Composabl
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit) {
+private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, milestone: Long?) {
+    var sharing by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val totals = remember(state.posts) { state.posts.sumOf { it.likes } to state.posts.sumOf { it.views } }
     var editOpen by rememberSaveable { mutableStateOf(false) }
     var peopleSheet by rememberSaveable { mutableStateOf<String?>(null) }
     var accountsOpen by rememberSaveable { mutableStateOf(false) }
@@ -198,131 +203,74 @@ private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit) {
                 columns = GridCells.Fixed(3),
                 state = grid,
                 modifier = Modifier.fillMaxSize().testTag("profileGrid"),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.spacedBy(1.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(horizontal = 16.dp)) {
-                        Row(
-                            Modifier.fillMaxWidth().height(44.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(Modifier.width(52.dp), contentAlignment = Alignment.CenterStart) {
-                                Icon(
-                                    Icons.Default.Add,
-                                    "Create content",
-                                    Modifier.size(26.dp).clickable { onAction(Action.Navigate("create")) })
+                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable { accountsOpen = true },
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(profile.username, Modifier.weight(1f, false), style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Icon(Icons.Default.KeyboardArrowDown, "Switch account", Modifier.size(19.dp))
                             }
-                            Row(
-                                Modifier.weight(1f).clickable { accountsOpen = true },
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    profile.username,
-                                    fontSize = 19.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                                Icon(
-                                    Icons.Default.KeyboardArrowDown,
-                                    "Switch account",
-                                    Modifier.size(19.dp).padding(start = 3.dp)
-                                )
+                            IconButton(onClick = { onAction(Action.Navigate("create")) }) {
+                                Icon(Icons.Default.Add, "Create content", Modifier.size(30.dp))
                             }
-                            Box(Modifier.width(52.dp), contentAlignment = Alignment.CenterEnd) {
-                                Icon(
-                                    Icons.Default.Menu,
-                                    "Settings",
-                                    Modifier.size(25.dp).clickable { onAction(Action.Navigate("settings")) })
+                            IconButton(onClick = { onAction(Action.Navigate("settings")) }) {
+                                Icon(Icons.Default.Menu, "Settings", Modifier.size(26.dp))
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(Modifier.size(80.dp)) {
-                                Box(
-                                    Modifier.fillMaxSize()
-                                        .storyRing(unseenStories, 2.5.dp)
-                                        .padding(3.dp)
-                                        .clickable {
-                                            activeStories.firstOrNull { !it.seen }
-                                                ?.let { onAction(Action.OpenStory(it.id)) }
-                                                ?: activeStories.firstOrNull()
-                                                    ?.let { onAction(Action.OpenStory(it.id)) }
-                                                ?: run { editOpen = true }
-                                        }
-                                ) { AvatarFromProfile(profile, Modifier.fillMaxSize()) }
-                                Box(
-                                    Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .size(22.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.background)
-                                        .padding(1.5.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White)
-                                        .clickable { onAction(Action.Navigate("create")) },
-                                    contentAlignment = Alignment.Center
-                                ) { Icon(Icons.Default.Add, "Add", Modifier.size(13.dp), tint = Color.Black) }
+                        Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(91.dp)) {
+                                Box(Modifier.fillMaxSize().then(if (activeStories.isEmpty()) Modifier else
+                                    Modifier.storyRing(unseenStories, 3.dp).padding(6.dp))
+                                    .semantics { contentDescription = if (activeStories.isEmpty()) "Edit portrait" else "View stories" }
+                                    .clickable {
+                                        val story = activeStories.firstOrNull { !it.seen } ?: activeStories.firstOrNull()
+                                        if (story != null) onAction(Action.OpenStory(story.id)) else editOpen = true
+                                    }) { AvatarFromProfile(profile, Modifier.fillMaxSize()) }
+                                if (activeStories.isEmpty()) IconButton(onClick = { onAction(Action.Navigate("create")) },
+                                    modifier = Modifier.align(Alignment.BottomEnd).offset(9.dp, 9.dp)) {
+                                    Icon(Icons.Default.Add, "Add content", Modifier.size(26.dp)
+                                        .background(colors.background, CircleShape).padding(2.dp)
+                                        .background(colors.onBackground, CircleShape).padding(3.dp), tint = colors.background)
+                                }
                             }
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(start = 24.dp, end = 6.dp)
-                            ) {
-                                Text(
-                                    profile.displayName.ifBlank { profile.username },
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                                Spacer(Modifier.height(12.dp))
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    ProfileStat(state.posts.size.toLong(), "posts")
-                                    ProfileStat(
-                                        profile.followers,
-                                        "followers",
-                                        Modifier.clickable { peopleSheet = "Followers" })
-                                    ProfileStat(
-                                        state.posts.sumOf { it.likes },
-                                        "likes"
-                                    )
+                            Column(Modifier.weight(1f).padding(start = 18.dp)) {
+                                Text(profile.displayName.ifBlank { profile.username }, fontWeight = FontWeight.SemiBold)
+                                Row(Modifier.fillMaxWidth().padding(top = 5.dp)) {
+                                    ProfileStat(state.posts.size.toLong(), "posts", Modifier.weight(.79f))
+                                    ProfileStat(profile.followers, "followers", Modifier.weight(1.1f).clickable { peopleSheet = "Followers" })
+                                    ProfileStat(profile.following, "following", Modifier.weight(1f).clickable { peopleSheet = "Following" })
                                 }
                             }
                         }
-                        if (profile.bio.isNotBlank()) Text(
-                            profile.bio,
-                            fontSize = 14.sp,
-                            modifier = Modifier.padding(top = 12.dp)
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Surface(
-                            onClick = { onAction(Action.Navigate("settings")) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
-                                Text("Your dashboard", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "${formatCount(state.posts.sumOf { it.views })} views in the last 30 days.",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 2.dp)
-                                )
+                        if (profile.bio.isNotBlank()) Text(profile.bio, style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(top = 2.dp))
+                        Surface(onClick = { onAction(Action.Navigate("settings")) }, shape = RoundedCornerShape(9.dp),
+                            color = colors.surfaceVariant, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Text("Professional dashboard", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                AnimatedContent(milestone, label = "milestone") { mark ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (mark != null) Icon(Icons.Default.TrendingUp, null, Modifier.size(18.dp))
+                                        Text(if (mark == null) formatCount(totals.second, true) + " lifetime post views · " +
+                                            formatCount(totals.first, true) + " likes" else formatCount(mark) + " followers reached",
+                                            color = if (mark == null) colors.onSurfaceVariant else colors.primary,
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             ProfileButton("Edit profile", Modifier.weight(1f)) { editOpen = true }
-                            ProfileButton("Share profile", Modifier.weight(1f)) { editOpen = true }
+                            ProfileButton("Share profile", Modifier.weight(1f)) { sharing = true }
+                            IconButton(onClick = { onAction(Action.Navigate("archive")) }) {
+                                Icon(Icons.Default.History, "Story archive", Modifier.size(36.dp).background(colors.surfaceVariant,
+                                    RoundedCornerShape(8.dp)).padding(8.dp))
+                            }
                         }
                         if (state.activeLive != null) TextButton(onClick = { onAction(Action.Navigate("live")) }) {
                             Text("● Return to live · ${formatCount(state.activeLive.viewers.toLong())} watching")
@@ -331,68 +279,71 @@ private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit) {
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column {
-                        Row(Modifier.padding(horizontal = 18.dp)) {
-                            SectionTitle(
-                                "Highlights",
-                                "Archive"
-                            ) { onAction(Action.Navigate("archive")) }
-                        }
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            items(highlights, key = { it.id }) { story ->
-                                Column(
-                                    Modifier.width(66.dp)
-                                        .clickable {
-                                            onAction(
-                                                Action.OpenStory(
-                                                    story.id,
-                                                    highlight = story.highlight
+                        if (highlights.isNotEmpty()) {
+                            Row(Modifier.padding(horizontal = 18.dp)) {
+                                SectionTitle(
+                                    "Highlights",
+                                    "Archive"
+                                ) { onAction(Action.Navigate("archive")) }
+                            }
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                items(highlights, key = { it.id }) { story ->
+                                    Column(
+                                        Modifier.width(66.dp)
+                                            .clickable {
+                                                onAction(
+                                                    Action.OpenStory(
+                                                        story.id,
+                                                        highlight = story.highlight
+                                                    )
                                                 )
-                                            )
-                                        },
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Box(
-                                        Modifier.size(62.dp)
-                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                                            .padding(4.dp).clip(CircleShape)
-                                    ) { MediaContent(story.media, Modifier.fillMaxSize()) }
-                                    Text(
-                                        story.highlight,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(top = 5.dp)
-                                    )
+                                            },
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Box(
+                                            Modifier.size(62.dp)
+                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                                .padding(4.dp).clip(CircleShape)
+                                        ) { MediaContent(story.media, Modifier.fillMaxSize()) }
+                                        Text(
+                                            story.highlight,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(top = 5.dp)
+                                        )
+                                    }
                                 }
-                            }
-                            item {
-                                Column(
-                                    Modifier.width(66.dp).clickable { onAction(Action.Navigate("archive")) },
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Box(
-                                        Modifier.size(62.dp)
-                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) { Icon(Icons.Default.Add, "Add highlight") }
-                                    Text(
-                                        "New",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        modifier = Modifier.padding(top = 5.dp)
-                                    )
+                                item {
+                                    Column(
+                                        Modifier.width(66.dp).clickable { onAction(Action.Navigate("archive")) },
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Box(
+                                            Modifier.size(62.dp)
+                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) { Icon(Icons.Default.Add, "Add highlight") }
+                                        Text(
+                                            "New",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.padding(top = 5.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
-                        Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                        Row(Modifier.fillMaxWidth()) {
                             listOf(
                                 Icons.Default.GridOn to "Posts",
-                                Icons.Default.PlayCircleOutline to "Reels"
+                                Icons.Default.PlayCircleOutline to "Reels",
+                                Icons.Default.BookmarkBorder to "Saved"
                             ).forEachIndexed { index, (icon, label) ->
                                 val active = currentTab == index
                                 Column(
-                                    Modifier.weight(1f).clickable {
+                                    Modifier.weight(1f).heightIn(min = 48.dp).semantics { selected = active }.clickable {
                                         onAction(
                                             Action.GridPosition(
                                                 grid.firstVisibleItemIndex,
@@ -406,13 +357,13 @@ private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit) {
                                     Icon(
                                         icon,
                                         label,
-                                        Modifier.padding(vertical = 10.dp).size(24.dp),
-                                        tint = if (active) MaterialTheme.colorScheme.onSurface
+                                        Modifier.padding(vertical = 12.dp).size(23.dp),
+                                        tint = if (active) colors.onSurface
                                         else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Box(
                                         Modifier.fillMaxWidth().height(1.5.dp).background(
-                                            if (active) MaterialTheme.colorScheme.onSurface else Color.Transparent
+                                            if (active) colors.onSurface else Color.Transparent
                                         )
                                     )
                                 }
@@ -420,23 +371,35 @@ private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit) {
                         }
                     }
                 }
-                if (posts.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { EmptyGrid("No ${if (currentTab == 1) "videos" else if (currentTab == 2) "saved posts" else "posts"} yet. Create your next moment.") }
+                if (posts.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(if (currentTab == 2) Icons.Default.BookmarkBorder else Icons.Default.CropFree,
+                            null, Modifier.size(40.dp), tint = colors.primary)
+                        Text(when (currentTab) {
+                            2 -> "Nothing saved yet"
+                            1 -> "No reels yet"
+                            else -> "Share photos"
+                        }, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(10.dp))
+                        if (currentTab == 2) Text("Tap the bookmark on a post to keep it here.", color = colors.onSurfaceVariant)
+                        else TextButton(onClick = { onAction(Action.Navigate("create")) }) { Text("Share your first post") }
+                    }
+                }
                 items(posts, key = { it.id }) { post ->
-                    Box(
-                        Modifier.aspectRatio(.75f).testTag("grid-${post.id}")
-                            .clickable { onAction(Action.OpenPost(post.id)) }) {
-                        MediaContent(post.media, Modifier.fillMaxSize(), description = post.caption)
-                        if (post.media.kind != MediaKind.IMAGE) Icon(
-                            Icons.Default.PlayArrow,
-                            "Video",
-                            tint = Color.White,
-                            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-                        )
+                    val frame = remember(post.id) { Tile() }
+                    DisposableEffect(post.id) {
+                        flight.tiles[post.id] = frame
+                        onDispose { flight.tiles.remove(post.id) }
+                    }
+                    Box(Modifier.animateItem().aspectRatio(.75f).testTag("grid-${post.id}")
+                        .onGloballyPositioned { frame.bounds = it.frame() }
+                        .clickable { onAction(Action.OpenPost(post.id)) }) {
+                        MediaContent(post.media, Modifier.fillMaxSize(), description = post.caption.ifBlank { "Open post" })
                     }
                 }
             }
         }
     }
+    if (sharing) ShareText("Share profile", "@${profile.username} · ${profile.displayName}") { sharing = false }
     if (editOpen) EditProfileDialog(profile, onAction) { editOpen = false }
     if (accountsOpen) AccountSwitcher(state, onAction) { accountsOpen = false }
     peopleSheet?.let { label ->

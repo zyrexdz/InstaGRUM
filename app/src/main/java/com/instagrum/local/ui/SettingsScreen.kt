@@ -28,26 +28,26 @@ import com.instagrum.local.simulation.GrowthPresets
 @Composable
 fun SettingsScreen(state: AppState, onAction: (Action) -> Unit, backup: BackupActions? = null) {
     val context = LocalContext.current
-    Scaffold(topBar = { ScreenHeader("Your pace", { onAction(Action.Navigate()) }) }) { padding ->
+    Scaffold(topBar = { ScreenHeader("Settings and activity", { onAction(Action.Navigate()) }) }) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding).testTag("settingsList"),
             contentPadding = PaddingValues(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             item {
                 Text(
-                    "How should your account grow?",
-                    style = MaterialTheme.typography.headlineSmall,
+                    "Growth pace",
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    "One choice for posts, stories and lives. No percentages to tune. Everything unfolds in real time, with quiet moments as well as busy ones.",
+                    "Choose how quickly your simulated audience responds to posts, stories and live video.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp)
                 )
             }
-            items(GrowthPresets.choices) { preset ->
+            items(GrowthPresets.choices, key = { it.name }) { preset ->
                 val selected = state.settings.preset == preset
                 val color by animateColorAsState(
                     if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .12f) else MaterialTheme.colorScheme.surface,
@@ -56,11 +56,11 @@ fun SettingsScreen(state: AppState, onAction: (Action) -> Unit, backup: BackupAc
                 Surface(
                     onClick = { onAction(Action.ChooseGrowth(preset)) },
                     color = color,
-                    border = BorderStroke(1.dp, if (selected) ActionBlue else MaterialTheme.colorScheme.outlineVariant),
+
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.testTag("pace-${preset.name}")
                 ) {
-                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(GrowthPresets.label(preset), fontWeight = FontWeight.SemiBold)
                             Text(
@@ -73,7 +73,7 @@ fun SettingsScreen(state: AppState, onAction: (Action) -> Unit, backup: BackupAc
                         if (selected) Icon(
                             Icons.Default.CheckCircle,
                             "Selected",
-                            tint = ActionBlue,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(start = 10.dp)
                         )
                     }
@@ -208,15 +208,20 @@ class BackupActions(
 
 @Composable
 private fun BackupControls(state: AppState, backup: BackupActions) {
+    var restore by remember { mutableStateOf<android.net.Uri?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let(backup.export)
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(backup.import)
+        restore = uri
+    }
+    restore?.let { uri ->
+        ConfirmAction("Restore account data?", "This replaces current account data with the selected JSON backup. Photos and videos are not included.",
+            { backup.import(uri) }, { restore = null })
     }
     HorizontalDivider(Modifier.padding(vertical = 10.dp))
-    Text("Your data", fontWeight = FontWeight.SemiBold)
+    Text("Backup and recovery", fontWeight = FontWeight.SemiBold)
     Text(
         "JSON backups include account data, not photos or videos. Keep your original media separately.",
         style = MaterialTheme.typography.bodySmall,

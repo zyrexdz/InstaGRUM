@@ -1,50 +1,58 @@
 package com.instagrum.local.ui
 
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.animation.core.*
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 
-val ActionBlue = Color(0xFF0095F6)
-val IgShell = Color(0xFF0C1014)
-val IgElevated = Color(0xFF1A1E23)
-val IgButton = Color(0xFF262A2E)
-val IgSecondaryText = Color(0xFFA8A8A8)
-val IgDivider = Color(0xFF262626)
-val IgSeenRing = Color(0xFF4A4A4A)
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 
+val Scrim = Color.Black.copy(alpha = .58f)
+private val Night = Color(0xFF0C1014)
+private val Raised = Color(0xFF25292E)
+private val Link = Color(0xFF8EA9FF)
+private val Blue = Color(0xFF4057E8)
 private val DarkScheme = darkColorScheme(
-    primary = ActionBlue, onPrimary = Color.White,
-    secondary = Color(0xFFF5F5F5), onSecondary = Color.Black,
-    tertiary = Color(0xFFF05B77), background = IgShell, surface = IgElevated,
-    surfaceVariant = IgButton, onSurface = Color(0xFFF5F5F5),
-    onSurfaceVariant = IgSecondaryText, outline = Color(0xFF555555), outlineVariant = IgDivider,
+    primary = Link, onPrimary = Night, primaryContainer = Color(0xFF223355), onPrimaryContainer = Color.White,
+    secondary = Color.White, onSecondary = Night, secondaryContainer = Raised, onSecondaryContainer = Color.White,
+    tertiary = Link, background = Night, onBackground = Color.White, surface = Night,
+    surfaceContainer = Color(0xFF1D2126), surfaceContainerHigh = Raised,
+    surfaceVariant = Raised, onSurface = Color.White, surfaceTint = Color.Transparent,
+    onSurfaceVariant = Color(0xFFABB0B6), outline = Color(0xFF85898D), outlineVariant = Color(0xFF2D3236)
 )
 private val LightScheme = lightColorScheme(
-    primary = ActionBlue, onPrimary = Color.White, secondary = Color(0xFF262626),
-    background = Color.White, surface = Color.White, surfaceVariant = Color(0xFFEFEFEF),
-    onSurface = Color(0xFF151515), onSurfaceVariant = Color(0xFF737373), outlineVariant = Color(0xFFDBDBDB),
+    primary = Blue, onPrimary = Color.White, primaryContainer = Color(0xFFE3EAFF), onPrimaryContainer = Night,
+    secondary = Night, onSecondary = Color.White, secondaryContainer = Color(0xFFEFEFF3), onSecondaryContainer = Night,
+    tertiary = Blue, background = Color.White, onBackground = Color.Black, surface = Color.White,
+    surfaceContainer = Color.White, surfaceContainerHigh = Color.White, surfaceTint = Color.Transparent,
+    surfaceVariant = Color(0xFFF0F1F4), onSurface = Color.Black, onSurfaceVariant = Color(0xFF626568),
+    outline = Color(0xFF777B80), outlineVariant = Color(0xFFE3E4E6)
 )
 
-private val Standard = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-private val EmphasizedDecelerate = CubicBezierEasing(0.1f, 0.7f, 0.1f, 1f)
+@Composable
+internal fun actionColors() = ButtonDefaults.buttonColors(containerColor = Blue, contentColor = Color.White)
 
+private val AppType = Typography(
+    titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold),
+    titleMedium = TextStyle(fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold),
+    labelSmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
+    bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 19.sp),
+    bodyLarge = TextStyle(fontSize = 15.sp, lineHeight = 20.sp)
+)
+
+// Compose's animation clock follows Android duration scale, including zero.
 object Motion {
-    fun <T> screen() = tween<T>(300, easing = Standard)
-    fun <T> tab() = tween<T>(200, easing = Standard)
-    fun <T> enter() = tween<T>(350, easing = EmphasizedDecelerate)
-    fun <T> quick() = tween<T>(150, easing = Standard)
-    fun <T> pop() = spring<T>(dampingRatio = 0.6f, stiffness = 800f)
-    fun <T> press() = spring<T>(dampingRatio = 0.75f, stiffness = 1400f)
-    fun <T> settle() = spring<T>(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = 380f)
+    private val curve = CubicBezierEasing(.2f, 0f, 0f, 1f)
+    fun <T> screen() = tween<T>(280, easing = curve)
+    fun <T> tab() = tween<T>(200, easing = curve)
+    fun <T> quick() = tween<T>(115, easing = curve)
+    fun <T> pop() = spring<T>(dampingRatio = .68f, stiffness = 840f)
+    fun <T> settle() = spring<T>(dampingRatio = .88f, stiffness = 650f)
 }
 
 @Composable
 fun InstaTheme(dark: Boolean, content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (dark) DarkScheme else LightScheme, content = content)
+    MaterialTheme(colorScheme = if (dark) DarkScheme else LightScheme, typography = AppType, content = content)
 }

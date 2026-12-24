@@ -1,5 +1,6 @@
 package com.instagrum.local.ui
 
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -37,7 +38,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
-fun CreateScreen(state: AppState, onAction: (Action) -> Unit) {
+fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight) {
     var draft by remember { mutableStateOf(state.draft) }
     var front by rememberSaveable { mutableStateOf(false) }
     var flash by rememberSaveable { mutableStateOf(false) }
@@ -49,7 +50,7 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit) {
     var recordProgress by remember { mutableFloatStateOf(0f) }
     var closeFriends by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
-    val shareProgress = remember { Animatable(0f) }
+
     val story = draft.mode == 1
     val live = draft.mode == 2
     val reel = draft.mode == 3
@@ -69,12 +70,11 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit) {
         if (publishing) publishing = false else back()
     }
     LaunchedEffect(publishing) {
-        if (!publishing) {
-            shareProgress.snapTo(0f)
-            return@LaunchedEffect
+        if (!publishing) return@LaunchedEffect
+        if (!live && !story) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            flight.pending = state.posts.firstOrNull()?.id.orEmpty()
         }
-        shareProgress.animateTo(1f, tween(850, easing = FastOutSlowInEasing))
-
         if (live) onAction(
             Action.StartLive(
                 LiveConfig(
@@ -103,13 +103,13 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit) {
                 0,
                 0,
                 0,
-                35
+                35, returnToGrid = true
             )
         )
     }
     InstaTheme(true) {
         Box(Modifier.fillMaxSize().background(Color.Black).testTag("creator")) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp))) {
                     AnimatedContent(
                         draft.stage,
@@ -117,11 +117,7 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit) {
                         label = "capture-preview"
                     ) { stage ->
                         if (stage == "editor") {
-                            Box(
-                                Modifier.fillMaxSize().graphicsLayer {
-                                    scaleX = 1 - shareProgress.value * .07f; scaleY = scaleX; alpha =
-                                    1 - shareProgress.value * .2f
-                                }) {
+                            Box(Modifier.fillMaxSize().onGloballyPositioned { flight.editor = it.frame() }) {
                                 MediaContent(
                                     draft.media,
                                     Modifier.fillMaxSize(),
@@ -170,7 +166,7 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit) {
                                     )
                                 )
                             })
-                        } else if (!live) CreatorIcon(
+                        } else if (!live && draft.stage == "camera") CreatorIcon(
                             if (flash) Icons.Default.FlashOn else Icons.Default.FlashOff,
                             "Toggle flash",
                             { flash = !flash })
@@ -201,23 +197,6 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp)
                     )
-                    if (publishing) Box(
-                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = .35f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(
-                                progress = { shareProgress.value },
-                                color = Color.White,
-                                modifier = Modifier.size(42.dp)
-                            )
-                            Text(
-                                if (live) "Starting live…" else "Sharing…",
-                                color = Color.White,
-                                modifier = Modifier.padding(top = 12.dp)
-                            )
-                        }
-                    }
                 }
                 if (draft.stage == "editor" && !story && !live) {
                     OutlinedTextField(
@@ -258,7 +237,8 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit) {
                         } else Button(
                             enabled = !publishing && (!reel || draft.media.kind != MediaKind.IMAGE),
                             onClick = { publishing = true },
-                            modifier = Modifier.fillMaxWidth().testTag("publishButton")
+                            colors = actionColors(), shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("publishButton")
                         ) { Text("Share") }
                     }
                 } else {
@@ -267,8 +247,11 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        GalleryButton(selectedKind, ::select, mixed = !live)
-                        Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) {
+                        GalleryButton(selectedKind, ::select, mixed = !live && !reel)
+                        if (reel) Box(Modifier.size(84.dp).border(3.dp, Color.White, CircleShape),
+                            contentAlignment = Alignment.Center) {
+                            PrivateMediaPicker(MediaKind.REEL, ::select, compact = true, shutter = true)
+                        } else Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) {
                             if (story && recording) CircularProgressIndicator(
                                 progress = { recordProgress },
                                 modifier = Modifier.fillMaxSize(),
@@ -279,13 +262,7 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit) {
                             Box(
                                 Modifier.fillMaxSize().border(
                                     3.dp,
-                                    if (live) Brush.linearGradient(
-                                        listOf(
-                                            Color(0xFFFF7855),
-                                            Color(0xFFEA3CAE),
-                                            Color(0xFFB644E8)
-                                        )
-                                    ) else Brush.linearGradient(listOf(Color.White, Color.White)),
+                                    if (live) HeartColor else Color.White,
                                     CircleShape
                                 )
                                     .padding(7.dp).clip(CircleShape)
@@ -316,7 +293,7 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit) {
                                     tint = Color.Black,
                                     modifier = Modifier.size(38.dp)
                                 )
-                                else if (reel) Icon(Icons.Default.VideoLibrary, "Import a reel", tint = Color.Black)
+
                             }
                         }
                         CreatorIcon(Icons.Default.Cameraswitch, "Switch camera", { front = !front })
@@ -334,7 +311,7 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit) {
                             }) {
                                 Text(
                                     title,
-                                    color = if (draft.mode == mode) Color.White else Color(0xFF777777),
+                                    color = if (draft.mode == mode) Color.White else Color.LightGray,
                                     fontWeight = if (draft.mode == mode) FontWeight.Bold else FontWeight.Normal
                                 )
                             }
@@ -405,7 +382,7 @@ private fun CreatorIcon(
 ) {
     IconButton(
         onClick = onClick,
-        modifier = Modifier.size(44.dp).background(Color.Black.copy(alpha = .18f), CircleShape)
+        modifier = Modifier.size(48.dp).background(Scrim, CircleShape)
     ) { Icon(icon, description, tint = Color.White, modifier = Modifier.size(25.dp)) }
 }
 
@@ -466,16 +443,24 @@ fun LiveScreen(state: AppState, onAction: (Action) -> Unit) {
     var micOn by rememberSaveable { mutableStateOf(true) }
     var cameraOn by rememberSaveable { mutableStateOf(true) }
     var liveZoom by rememberSaveable { mutableFloatStateOf(1f) }
-    var heart by remember { mutableIntStateOf(0) }
+
     var visible by remember { mutableStateOf(false) }
     val chatState = rememberLazyListState()
-    LaunchedEffect(live.chat.size) {
-        if (live.chat.isNotEmpty()) chatState.animateScrollToItem(0)
+    LaunchedEffect(live.chat.lastOrNull()?.id) {
+        if (live.chat.isNotEmpty() && chatState.firstVisibleItemIndex == 0) chatState.scrollToItem(0)
     }
     val haptic = LocalHapticFeedback.current
-    LaunchedEffect(live.likes, heart) {
-        if (live.likes > 0 || heart > 0) {
-            visible = true; delay(900); visible = false
+    val latestLikes by rememberUpdatedState(live.likes)
+    LaunchedEffect(live.id) {
+        var seen = latestLikes
+        snapshotFlow { latestLikes }.collect { count ->
+            if (count > seen) {
+                visible = true
+                delay(360)
+                visible = false
+                delay(500)
+            }
+            seen = latestLikes
         }
     }
     BackHandler { ending = true }
@@ -683,7 +668,7 @@ fun LiveScreen(state: AppState, onAction: (Action) -> Unit) {
                         enabled = comment.isNotBlank()
                     ) { Icon(Icons.AutoMirrored.Filled.Send, "Send live comment", tint = Color.White) }
                     IconButton(onClick = {
-                        onAction(Action.LiveLike); heart++; haptic.performHapticFeedback(
+                        onAction(Action.LiveLike); haptic.performHapticFeedback(
                         HapticFeedbackType.LongPress
                     )
                     }) { Icon(Icons.Default.FavoriteBorder, "Like livestream", tint = Color.White) }
@@ -743,9 +728,20 @@ fun LiveHistory(state: AppState, onAction: (Action) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (state.liveHistory.isEmpty()) item { EmptyGrid("Your completed livestreams will appear here") }
+            if (state.liveHistory.isNotEmpty()) item {
+                val latest = state.liveHistory.first()
+                Text("Last broadcast", style = MaterialTheme.typography.titleLarge)
+                Text(formatDate(latest.startedAt), style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Stat("Peak viewers", latest.peakViewers.toLong())
+                    Stat("Likes", latest.likes)
+                    Stat("Comments", latest.totalComments)
+                }
+                HorizontalDivider()
+            }
             items(state.liveHistory, key = { it.id }) { live ->
                 Column(
-                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
+                    Modifier.fillMaxWidth()
                         .padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(live.config.title, fontWeight = FontWeight.Bold)

@@ -1,6 +1,10 @@
 package com.instagrum.local.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.unit.sp
 import androidx.compose.animation.*
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -36,7 +40,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 
 @Composable
-fun PostDetail(state: AppState, postId: String, onAction: (Action) -> Unit) {
+fun PostDetail(state: AppState, postId: String, onAction: (Action) -> Unit, flight: Flight) {
     val start = state.posts.indexOfFirst { it.id == postId }.coerceAtLeast(0)
     if (state.posts.isEmpty()) {
         LaunchedEffect(postId) { onAction(Action.OpenPost(null)) }; return
@@ -57,9 +61,9 @@ fun PostDetail(state: AppState, postId: String, onAction: (Action) -> Unit) {
         ) {
             itemsIndexed(state.posts, key = { _, post -> post.id }) { index, post ->
                 val isActive = index == activeIndex && state.session.openPostId == postId
-                PostItem(state, post, isActive, onAction)
+                PostItem(state, post, isActive, onAction, flight)
                 Spacer(Modifier.height(16.dp))
-                HorizontalDivider(color = Color(0xFF1E1E1E), thickness = 0.8.dp)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.8.dp)
                 Spacer(Modifier.height(6.dp))
             }
         }
@@ -67,21 +71,28 @@ fun PostDetail(state: AppState, postId: String, onAction: (Action) -> Unit) {
 }
 
 @Composable
-private fun PostItem(state: AppState, post: Post, active: Boolean, onAction: (Action) -> Unit) {
+private fun PostItem(state: AppState, post: Post, active: Boolean, onAction: (Action) -> Unit, flight: Flight) {
     var comments by rememberSaveable(post.id) { mutableStateOf(false) }
     var controls by rememberSaveable(post.id) { mutableStateOf(false) }
     var fullScreen by rememberSaveable(post.id) { mutableStateOf(false) }
     var insights by rememberSaveable(post.id) { mutableStateOf(false) }
     var heart by remember(post.id) { mutableIntStateOf(0) }
-    var showHeart by remember(post.id) { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
+    var touch by remember { mutableStateOf(Offset.Zero) }
+    val travel = remember { Animatable(1f) }
+    val pop = remember { Animatable(0f) }
     val haptic = LocalHapticFeedback.current
     LaunchedEffect(heart) {
         if (heart > 0) {
-            showHeart = true; delay(650); showHeart = false
+            travel.snapTo(0f)
+            pop.snapTo(.35f)
+            pop.animateTo(1f, Motion.pop())
+            travel.animateTo(1f, Motion.screen())
         }
     }
+    if (sharing) ShareText("Send post", "@" + state.profile.username + " · " + post.caption.ifBlank { formatDate(post.createdAt) }) { sharing = false }
     val like: () -> Unit =
-        { onAction(Action.LikePost(post.id)); haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+        { onAction(Action.LikePost(post.id)); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -97,11 +108,14 @@ private fun PostItem(state: AppState, post: Post, active: Boolean, onAction: (Ac
         }
         Box(
             Modifier.fillMaxWidth().aspectRatio(if (post.media.kind == MediaKind.REEL) .7f else 1f)
-                .then(if (active) Modifier.testTag("postMedia") else Modifier)
+                .then(if (active) Modifier.testTag("postMedia").onGloballyPositioned {
+                    flight.detail = it.frame()
+                    flight.active = post
+                } else Modifier)
                 .pointerInput(post.id) {
                     detectTapGestures(onDoubleTap = {
-                        onAction(Action.LikePost(post.id, onlyLike = true)); heart++
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        touch = it; onAction(Action.LikePost(post.id, onlyLike = true)); heart++
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     })
                 }, contentAlignment = Alignment.Center
         ) {
@@ -111,14 +125,18 @@ private fun PostItem(state: AppState, post: Post, active: Boolean, onAction: (Ac
                 playVideo = active && !fullScreen,
                 paused = comments || controls || insights
             )
-            androidx.compose.animation.AnimatedVisibility(
-                showHeart,
-                enter = scaleIn(spring(dampingRatio = .55f), initialScale = .4f) + fadeIn(),
-                exit = scaleOut(tween(160), targetScale = 1.2f) + fadeOut()
-            ) {
-                Icon(Icons.Default.Favorite, "Liked", tint = Color.White, modifier = Modifier.size(96.dp))
-            }
-            IconButton(onClick = { fullScreen = true }, modifier = Modifier.align(Alignment.TopEnd)) {
+            if (heart > 0) Icon(Icons.Default.Favorite, null, tint = HeartColor,
+                modifier = Modifier.align(Alignment.TopStart).size(78.dp).graphicsLayer {
+                    val t = travel.value
+                    val end = Offset(40.dp.toPx(), (flight.detail?.height ?: 0f) + 34.dp.toPx())
+                    val p = androidx.compose.ui.geometry.lerp(touch, end, t)
+                    translationX = p.x - size.width / 2
+                    translationY = p.y - size.height / 2
+                    scaleX = pop.value * (1f - .7f * t)
+                    scaleY = scaleX
+                    alpha = ((1 - t) * 5).coerceIn(0f, 1f)
+                })
+            IconButton(onClick = { fullScreen = true }, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).background(Scrim, CircleShape)) {
                 Icon(
                     Icons.Default.Fullscreen,
                     "Open full-screen media",
@@ -127,12 +145,6 @@ private fun PostItem(state: AppState, post: Post, active: Boolean, onAction: (Ac
             }
         }
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                "View insights",
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clickable { insights = true }
-            )
-            HorizontalDivider(thickness = .5.dp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CountAction(
                     if (post.liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
@@ -148,23 +160,27 @@ private fun PostItem(state: AppState, post: Post, active: Boolean, onAction: (Ac
                     post.commentCount,
                     LocalContentColor.current
                 ) { comments = true }
-                Spacer(Modifier.width(18.dp))
-                CountAction(
-                    Icons.Default.Repeat,
-                    "Shares",
-                    post.views / 400,
-                    LocalContentColor.current
-                ) { insights = true }
-                Spacer(Modifier.width(18.dp))
-                Icon(
-                    Icons.AutoMirrored.Filled.Send,
-                    "Send post",
-                    Modifier.size(25.dp).clickable { insights = true })
+                IconButton(onClick = { sharing = true }) { Icon(Icons.AutoMirrored.Filled.Send, "Send post", Modifier.graphicsLayer { rotationZ = -30f }) }
                 Spacer(Modifier.weight(1f))
-                Icon(
-                    if (post.saved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                    "Save post",
-                    Modifier.size(25.dp).clickable { onAction(Action.SavePost(post.id)) })
+                IconButton(onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onAction(Action.SavePost(post.id))
+                }) {
+                    AnimatedContent(post.saved, transitionSpec = {
+                        slideInVertically(Motion.pop()) { -it } togetherWith fadeOut(Motion.quick())
+                    }, label = "bookmark") { saved ->
+                        Icon(if (saved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, "Save post",
+                            tint = LocalContentColor.current)
+                    }
+                }
+            }
+            HorizontalDivider(thickness = .5.dp)
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { insights = true },
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.BarChart, null, Modifier.size(18.dp))
+                AnimatedNumber(post.views, Modifier.padding(start = 10.dp))
+                Text(" views", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("View insights", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             }
             if (post.likes > 0) LikedByRow(post)
             if (post.caption.isNotBlank()) Text("${state.profile.username}  ${post.caption}")
@@ -173,7 +189,7 @@ private fun PostItem(state: AppState, post: Post, active: Boolean, onAction: (Ac
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (state.engine.events.any { it.postId == post.id }) SmallPill("Your post is taking off ✨")
+
             if (post.frozen) SmallPill("Statistics frozen")
         }
     }
@@ -192,10 +208,10 @@ private fun CountAction(
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier.clickable(onClick = onClick),
+        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, description, Modifier.size(25.dp), tint = tint)
+        Icon(icon, description, Modifier.padding(horizontal = 8.dp).size(25.dp), tint = tint)
         if (count > 0) Text(
             "  ${formatCount(count)}",
             fontWeight = FontWeight.SemiBold,
@@ -244,9 +260,9 @@ private fun PostInsightsSheet(post: Post, onDismiss: () -> Unit) {
             }
             HorizontalDivider()
             val rate = if (post.views > 0) post.likes.toDouble() / post.views * 100 else 0.0
-            Text("Engagement rate: ${String.format(java.util.Locale.US, "%.1f", rate)}%")
+            if (post.views > 0) Text("Like rate: ${String.format(java.util.Locale.US, "%.1f", rate)}%")
             Text(
-                "Shared with your followers and through recommendations.",
+                "Likes as a percentage of recorded views.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -256,10 +272,11 @@ private fun PostInsightsSheet(post: Post, onDismiss: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CommentsSheet(state: AppState, post: Post, onAction: (Action) -> Unit, onDismiss: () -> Unit) {
+fun CommentsSheet(state: AppState, post: Post, onAction: (Action) -> Unit, onDismiss: () -> Unit) {
     var input by rememberSaveable { mutableStateOf("") }
     var replyId by rememberSaveable { mutableStateOf<String?>(null) }
     var person by remember { mutableStateOf<FakePerson?>(null) }
+    val haptic = LocalHapticFeedback.current
     val ordered = remember(post.comments) {
         val ids = post.comments.mapTo(hashSetOf()) { it.id }
         val children = post.comments.groupBy { it.parentId }
@@ -278,19 +295,14 @@ private fun CommentsSheet(state: AppState, post: Post, onAction: (Action) -> Uni
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(.85f).imePadding()) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.76f).imePadding()) {
             Text(
-                "Comments",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
+                "Comments", style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 14.dp)
             )
-            Text(
-                "${formatCount(post.commentCount)} total · showing a local sample",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(16.dp, 8.dp)
-            )
+            HorizontalDivider(thickness = .5.dp)
+            if (post.commentCount > ordered.size) Text(formatCount(post.commentCount) + " total · recent sample",
+                style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(12.dp))
             LazyColumn(Modifier.weight(1f).testTag("commentsList"), contentPadding = PaddingValues(vertical = 6.dp)) {
                 items(ordered, key = { it.first.id }) { (comment, depth) ->
                     Row(
@@ -366,6 +378,13 @@ private fun CommentsSheet(state: AppState, post: Post, onAction: (Action) -> Uni
                     )
                 }
             }
+            HorizontalDivider(thickness = .5.dp)
+            LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                items(listOf("❤️", "🙌", "🔥", "👏", "😢", "😍", "😮", "😂")) { emoji ->
+                    Box(Modifier.size(48.dp).clickable { if (input.length + emoji.length <= 2000) input += emoji },
+                        contentAlignment = Alignment.Center) { Text(emoji, fontSize = 21.sp) }
+                }
+            }
             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 AvatarFromProfile(state.profile, Modifier.size(32.dp)); Spacer(Modifier.width(8.dp))
                 OutlinedTextField(
@@ -378,7 +397,12 @@ private fun CommentsSheet(state: AppState, post: Post, onAction: (Action) -> Uni
                 IconButton(
                     enabled = input.isNotBlank(),
                     onClick = {
-                        onAction(Action.AddComment(post.id, input, replyId)); input = ""; replyId = null
+                        if (input.isNotBlank()) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onAction(Action.AddComment(post.id, input, replyId))
+                        input = ""
+                        replyId = null
+                    }
                     }) { Icon(Icons.AutoMirrored.Filled.Send, "Post comment") }
             }
         }
@@ -469,7 +493,7 @@ fun FullScreenMedia(media: Media, onDismiss: () -> Unit) {
                     }) {
                 MediaContent(media, Modifier.fillMaxSize(), playVideo = true)
             }
-            IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd)) {
+            IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).background(Scrim, CircleShape)) {
                 Icon(
                     Icons.Default.Close,
                     "Close media",

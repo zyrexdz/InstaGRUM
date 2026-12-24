@@ -56,49 +56,6 @@ private fun formatStoryTime(timestamp: Long): String {
 }
 
 @Composable
-private fun CrossShareIcon(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val r = w * 0.31f
-        val stroke = Stroke(width = 1.6.dp.toPx())
-        // Left bubble
-        drawCircle(
-            color = Color.White,
-            radius = r,
-            center = androidx.compose.ui.geometry.Offset(w * 0.36f, h * 0.5f),
-            style = stroke
-        )
-        // Little tail for left bubble
-        val tail = Path().apply {
-            moveTo(w * 0.22f, h * 0.65f)
-            lineTo(w * 0.12f, h * 0.82f)
-            lineTo(w * 0.32f, h * 0.72f)
-        }
-        drawPath(tail, color = Color.White, style = stroke)
-        // Right bubble
-        drawCircle(
-            color = Color.White,
-            radius = r,
-            center = androidx.compose.ui.geometry.Offset(w * 0.64f, h * 0.5f),
-            style = stroke
-        )
-    }
-}
-
-@Composable
-private fun MentionIcon(modifier: Modifier = Modifier) {
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        Text(
-            text = "@",
-            color = Color.White,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
-        )
-    }
-}
-
-@Composable
 private fun DownwardCaret(modifier: Modifier = Modifier, color: Color = Color(0xFF282828)) {
     Canvas(modifier = modifier) {
         val path = Path().apply {
@@ -120,7 +77,7 @@ private fun StoryActionItem(
 ) {
     Column(
         modifier = modifier
-            .clickable(onClick = onClick)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -151,17 +108,18 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
     val latestSequence by rememberUpdatedState(sequence)
     val dispatch by rememberUpdatedState(onAction)
     val index = sequence.indexOfFirst { it.id == storyId }
-    var held by remember { mutableStateOf(false) }
+    var held by remember(storyId) { mutableStateOf(false) }
     var drag by remember { mutableFloatStateOf(0f) }
     var reply by rememberSaveable(storyId) { mutableStateOf("") }
     var editingReply by remember { mutableStateOf(false) }
     var insights by rememberSaveable(storyId) { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
     var moreOptions by remember { mutableStateOf(false) }
     var progress by rememberSaveable(storyId) { mutableFloatStateOf(state.session.storyProgress) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var foreground by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     val current = state.session.openStoryId == storyId
-    val paused = held || drag != 0f || insights || moreOptions || editingReply || !foreground || !current
+    val paused = held || sharing || drag != 0f || insights || moreOptions || editingReply || !foreground || !current
     val threshold = with(LocalDensity.current) { 85.dp.toPx() }
     val scale by animateFloatAsState(
         if (drag > 0) (1f - drag / (threshold * 8)).coerceIn(.86f, 1f) else 1f,
@@ -190,15 +148,12 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
             if (current) dispatch(Action.StoryProgress(progress)); return@LaunchedEffect
         }
         var previous = withFrameNanos { it }
-        var checkpoint = progress
+
         while (progress < 1f) {
             val frame = withFrameNanos { it }
             val duration = if (story.media.kind == MediaKind.IMAGE) 7.0 else 15.0
             progress = (progress + ((frame - previous) / 1e9 / duration).toFloat()).coerceAtMost(1f)
             previous = frame
-            if (progress - checkpoint >= .035f) {
-                checkpoint = progress; dispatch(Action.StoryProgress(progress))
-            }
         }
         next(1)
     }
@@ -211,7 +166,13 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
                     .graphicsLayer { scaleX = scale; scaleY = scale; translationY = drag.coerceAtLeast(0f) * .25f }
                     .clip(RoundedCornerShape(12.dp))
             ) {
-                MediaContent(story.media, Modifier.fillMaxSize(), playVideo = current, paused = paused, controls = false)
+                key(story.id) {
+                val enter = remember { androidx.compose.animation.core.Animatable(.96f) }
+                LaunchedEffect(Unit) { enter.animateTo(1f, Motion.tab()) }
+                MediaContent(story.media, Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = enter.value; scaleY = enter.value
+                }, playVideo = current, paused = paused, controls = false)
+            }
                 StoryDecoration(story.overlay, Modifier.fillMaxSize())
                 Box(
                     Modifier.fillMaxSize().background(
@@ -299,6 +260,8 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
                         )
                     }
                     Spacer(Modifier.weight(1f))
+                    if (held) Text("Paused", color = Color.White,
+                        modifier = Modifier.align(Alignment.CenterHorizontally).background(Scrim).padding(8.dp))
                     if (story.caption.isNotBlank()) Text(
                         story.caption,
                         color = Color.White,
@@ -389,30 +352,9 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StoryActionItem(
-                        label = "Share on...",
-                        icon = { CrossShareIcon(Modifier.size(24.dp)) },
-                        onClick = { /* share on */ }
-                    )
-                    StoryActionItem(
-                        label = "Send",
-                        icon = {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send",
-                                tint = Color.White,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .graphicsLayer(rotationZ = -25f)
-                            )
-                        },
-                        onClick = { /* send */ }
-                    )
-                    StoryActionItem(
-                        label = "Mention",
-                        icon = { MentionIcon(Modifier.size(24.dp)) },
-                        onClick = { /* mention */ }
-                    )
+                    StoryActionItem(label = "Send", icon = {
+                        Icon(Icons.AutoMirrored.Filled.Send, null, tint = Color.White)
+                    }, onClick = { sharing = true })
                     StoryActionItem(
                         label = "More",
                         icon = {
@@ -428,6 +370,8 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
                 }
             }
         }
+        if (sharing) ShareText("Share story", "@" + state.profile.username + " · " +
+            story.caption.ifBlank { formatDate(story.createdAt) }) { sharing = false }
         if (insights) StoryInsightsPanel(state, story.id, onAction) { insights = false }
         if (moreOptions) {
             ModalBottomSheet(
@@ -465,12 +409,12 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
                     )
                     HorizontalDivider(color = Color(0xFF333333))
                     Text(
-                        "Copy link",
+                        "Copy story text",
                         color = Color.White,
                         fontSize = 15.sp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { moreOptions = false }
+                            .clickable { moreOptions = false; sharing = true }
                             .padding(vertical = 14.dp)
                     )
                 }
@@ -487,20 +431,8 @@ fun StoryInsightsPanel(state: AppState, initialId: String, onAction: (Action) ->
     var person by remember { mutableStateOf<FakePerson?>(null) }
     val story = state.stories.find { it.id == selectedId } ?: return
 
-    val viewerCount = story.views.coerceAtLeast(story.viewers.size.coerceAtLeast(1).toLong())
-    val displayedViewers = remember(story.viewers, story.views) {
-        if (story.viewers.isNotEmpty()) {
-            story.viewers.distinctBy { it.person.id }
-        } else {
-            listOf(
-                StoryVisit(
-                    person = FakePerson(id = "tony", username = "Tony", displayName = "Tony"),
-                    at = story.createdAt + 15_000L
-                )
-            )
-        }
-    }
-
+    var analytics by rememberSaveable { mutableStateOf(false) }
+    val displayedViewers = remember(story.viewers) { story.viewers.distinctBy { it.person.id } }
     val allStories = remember(state.stories, selectedId) {
         state.stories.filter { it.expiresAt > System.currentTimeMillis() || it.id == selectedId }.ifEmpty { listOf(story) }
     }
@@ -520,7 +452,7 @@ fun StoryInsightsPanel(state: AppState, initialId: String, onAction: (Action) ->
                     .safeDrawingPadding()
                     .testTag("storyInsights")
             ) {
-                // Top header: Camera glyph on left, Close X on right
+
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -539,7 +471,7 @@ fun StoryInsightsPanel(state: AppState, initialId: String, onAction: (Action) ->
                             onAction(Action.OpenStory(selectedId))
                             onDismiss()
                         },
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             Icons.Default.Close,
@@ -595,7 +527,7 @@ fun StoryInsightsPanel(state: AppState, initialId: String, onAction: (Action) ->
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Spacer(Modifier.width(4.dp))
-                                    val itemViews = item.views.coerceAtLeast(item.viewers.size.coerceAtLeast(1).toLong())
+                                    val itemViews = item.views
                                     Text(
                                         formatCount(itemViews),
                                         color = Color.White,
@@ -659,35 +591,18 @@ fun StoryInsightsPanel(state: AppState, initialId: String, onAction: (Action) ->
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        Icons.Outlined.Group,
-                        null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        formatCount(viewerCount),
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    // Test node support
-                    Box(Modifier.size(0.dp)) {
-                        Text("Viewers")
+                    TextButton(onClick = { analytics = false }) {
+                        Text("Viewers", color = if (!analytics) Color.White else Color.LightGray)
                     }
-                    IconButton(
-                        onClick = {},
-                        modifier = Modifier
-                            .size(0.dp)
-                            .semantics { contentDescription = "Insights tab" }
-                    ) {}
-
+                    IconButton(onClick = { analytics = true }) {
+                        Icon(Icons.Default.BarChart, "Insights tab",
+                            tint = if (analytics) MaterialTheme.colorScheme.primary else Color.White)
+                    }
                     Spacer(Modifier.weight(1f))
 
                     IconButton(
                         onClick = { highlightEditor = true },
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             Icons.Outlined.Stars,
@@ -699,7 +614,7 @@ fun StoryInsightsPanel(state: AppState, initialId: String, onAction: (Action) ->
                     Spacer(Modifier.width(4.dp))
                     IconButton(
                         onClick = { deleting = true },
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             Icons.Outlined.DeleteOutline,
@@ -711,20 +626,19 @@ fun StoryInsightsPanel(state: AppState, initialId: String, onAction: (Action) ->
                 }
                 HorizontalDivider(color = Color(0xFF282828), thickness = 0.8.dp)
 
-                // Section title: "Who viewed your story"
-                Text(
-                    "Who viewed your story",
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp)
-                )
-
-                // Viewers list
-                LazyColumn(
-                    Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(bottom = 24.dp)
-                ) {
+                if (analytics) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp)) {
+                    InsightSection("Story insights", story.views, "Views")
+                    HorizontalDivider()
+                    InsightLine("Likes", story.insights.likes)
+                    InsightLine("Replies", story.insights.replies)
+                    InsightLine("Shares", story.insights.shares)
+                    InsightLine("Profile visits", story.insights.profileVisits)
+                    InsightLine("Follows", story.insights.follows)
+                } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                    item {
+                        Text(if (displayedViewers.isEmpty()) "No viewer details yet" else "Recent viewers",
+                            style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
+                    }
                     items(displayedViewers, key = { it.person.id }) { visit ->
                         Row(
                             Modifier

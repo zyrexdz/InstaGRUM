@@ -3,6 +3,7 @@ package com.instagrum.local.ui
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material3.*
@@ -37,9 +38,9 @@ fun OnboardingScreen(state: AppState, onAction: (Action) -> Unit) {
             Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Spacer(Modifier.height(22.dp))
+            Text("InstaGRUM", style = MaterialTheme.typography.titleLarge)
             Text("Make it yours.", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            Text("Your name. Your photos. Your own little world.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Create a profile for your offline audience.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Box(
                 Modifier.size(92.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
                     .align(Alignment.CenterHorizontally), contentAlignment = Alignment.Center
@@ -87,7 +88,8 @@ fun OnboardingScreen(state: AppState, onAction: (Action) -> Unit) {
             Button(
                 enabled = valid,
                 onClick = { if (hasExisting && !keepContent) confirmClear = true else finish() },
-                modifier = Modifier.fillMaxWidth().testTag("completeProfile")
+                colors = actionColors(), shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("completeProfile")
             ) { Text("Create my profile") }
             Text(
                 "No account or login. People and interactions are fictional; your media stays on this device.",
