@@ -321,6 +321,22 @@ class StudioTest {
         } finally { ui.mainClock.autoAdvance = true }
     }
 
+    @Test fun storyNextNavigationDoesNotCrash() {
+        val first = Story("s1", Media(artwork = 2), "first", createdAt = now - 1000, expiresAt = now + 86400000)
+        val second = Story("s2", Media(artwork = 3), "second", createdAt = now - 500, expiresAt = now + 86400000)
+        state.value = state.value.copy(stories = listOf(first, second), session = UiSession(openStoryId = "s1"))
+        ui.mainClock.autoAdvance = false
+        try {
+            launch()
+            ui.mainClock.advanceTimeBy(300)
+            ui.onNodeWithTag("storyGestures").performTouchInput { click(center) }
+            ui.mainClock.advanceTimeBy(300)
+            ui.waitForIdle()
+            assertEquals("s2", state.value.session.openStoryId)
+            ui.onNodeWithText("second").assertExists()
+        } finally { ui.mainClock.autoAdvance = true }
+    }
+
     @Test fun reactionBadge() {
         val viewer = FakePerson("1", "tony", "Tony", "file:///android_asset/avatars/1.jpg")
         val story = Story("story", Media(artwork = 4), createdAt = now, expiresAt = now + 86400000,

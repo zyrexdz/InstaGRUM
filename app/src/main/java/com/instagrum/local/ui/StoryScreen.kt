@@ -61,25 +61,6 @@ private fun addStory(state: AppState, dispatch: (Action) -> Unit) {
 }
 
 @Composable
-private fun BoxScope.StoryHeart(id: String, likes: Long) {
-    val rise = remember(id) { androidx.compose.animation.core.Animatable(1f) }
-    var count by remember(id) { mutableLongStateOf(likes) }
-    LaunchedEffect(likes) {
-        if (likes > count) {
-            count = likes
-            rise.snapTo(0f)
-            rise.animateTo(1f, androidx.compose.animation.core.tween(1500))
-        }
-    }
-    Icon(Icons.Default.Favorite, null, Modifier.align(Alignment.BottomStart).padding(start = 64.dp, bottom = 48.dp)
-        .size(44.dp).graphicsLayer {
-            translationY = -rise.value * 110.dp.toPx()
-            alpha = ((1f - rise.value) * 3).coerceAtMost(1f)
-            rotationZ = -10f + rise.value * 18f
-        }, tint = Color(0xFFFF2882))
-}
-
-@Composable
 private fun StoryActionItem(
     label: String,
     icon: @Composable () -> Unit,
@@ -289,7 +270,6 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
                         .padding(horizontal = 10.dp, vertical = 15.dp), color = Color.White.copy(.75f),
                         fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
-                if (!paused) StoryHeart(story.id, story.insights.likes)
             }
 
             if (mentioning) {
