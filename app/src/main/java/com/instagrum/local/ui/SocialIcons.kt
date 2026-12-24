@@ -12,6 +12,15 @@ private fun outline(name: String, trace: androidx.compose.ui.graphics.vector.Pat
             strokeLineJoin = StrokeJoin.Round, pathBuilder = trace)
     }.build()
 
+internal val ViewsOutline = outline("Views") {
+    moveTo(2f, 13f)
+    curveTo(5f, 3f, 19f, 3f, 22f, 13f)
+    moveTo(16f, 14f)
+    curveTo(16f, 8.7f, 8f, 8.7f, 8f, 14f)
+    curveTo(8f, 19.3f, 16f, 19.3f, 16f, 14f)
+    moveTo(10f, 14f); horizontalLineTo(14f)
+    moveTo(12f, 12f); verticalLineTo(16f)
+}
 internal val PlaneOutline = outline("Plane") {
     moveTo(2f, 3.5f); lineTo(22f, 3.5f); lineTo(14f, 21f); lineTo(10f, 12f); close()
     moveTo(10f, 12f); lineTo(22f, 3.5f)

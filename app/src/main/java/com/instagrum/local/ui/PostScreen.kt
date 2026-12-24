@@ -128,7 +128,7 @@ private fun PostItem(state: AppState, post: Post, active: Boolean, onAction: (Ac
             if (heart > 0) Icon(Icons.Default.Favorite, null, tint = HeartColor,
                 modifier = Modifier.align(Alignment.TopStart).size(78.dp).graphicsLayer {
                     val t = travel.value
-                    val end = Offset(40.dp.toPx(), (flight.detail?.height ?: 0f) + 34.dp.toPx())
+                    val end = Offset(25.dp.toPx(), (flight.detail?.height ?: 0f) + 72.dp.toPx())
                     val p = androidx.compose.ui.geometry.lerp(touch, end, t)
                     translationX = p.x - size.width / 2
                     translationY = p.y - size.height / 2
@@ -144,44 +144,51 @@ private fun PostItem(state: AppState, post: Post, active: Boolean, onAction: (Ac
                 )
             }
         }
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CountAction(
-                    if (post.liked) Icons.Default.Favorite else HeartOutline,
-                    "Like post",
-                    if (post.publishing?.hideLikes == true) 0 else post.likes,
-                    if (post.liked) HeartColor else LocalContentColor.current,
-                    like
-                )
-                Spacer(Modifier.width(6.dp))
-                CountAction(
-                    CommentOutline,
-                    "Open comments",
-                    post.commentCount,
-                    LocalContentColor.current
-                ) { comments = true }
-                IconButton(onClick = { sharing = true }) { Icon(PlaneOutline, "Send post", Modifier.size(25.dp)) }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onAction(Action.SavePost(post.id))
-                }) {
-                    AnimatedContent(post.saved, transitionSpec = {
-                        slideInVertically(Motion.pop()) { -it } togetherWith fadeOut(Motion.quick())
-                    }, label = "bookmark") { saved ->
-                        Icon(if (saved) Icons.Default.Bookmark else SaveOutline, "Save post",
-                            tint = LocalContentColor.current)
-                    }
+        Row(
+            Modifier.fillMaxWidth().clickable { insights = true }.heightIn(min = 48.dp).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (post.views > 0) {
+                Icon(ViewsOutline, "Views", Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                AnimatedNumber(post.views, size = 15.sp, uppercase = true)
+                Text(" · ", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Text("View insights", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        }
+        HorizontalDivider(Modifier.padding(horizontal = 14.dp), thickness = .5.dp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            CountAction(
+                if (post.liked) Icons.Default.Favorite else HeartOutline,
+                "Like post",
+                if (post.publishing?.hideLikes == true) 0 else post.likes,
+                if (post.liked) HeartColor else LocalContentColor.current,
+                like
+            )
+            CountAction(
+                CommentOutline,
+                "Open comments",
+                post.commentCount,
+                LocalContentColor.current
+            ) { comments = true }
+            Box(Modifier.size(48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) { sharing = true },
+                contentAlignment = Alignment.Center) {
+                Icon(PlaneOutline, "Send post", Modifier.size(27.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.size(48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onAction(Action.SavePost(post.id))
+            }, contentAlignment = Alignment.Center) {
+                AnimatedContent(post.saved, transitionSpec = {
+                    slideInVertically(Motion.pop()) { -it } togetherWith fadeOut(Motion.quick())
+                }, label = "bookmark") { saved ->
+                    Icon(if (saved) Icons.Default.Bookmark else SaveOutline, "Save post",
+                        modifier = Modifier.size(27.dp), tint = LocalContentColor.current)
                 }
             }
-            HorizontalDivider(thickness = .5.dp)
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { insights = true },
-                verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.BarChart, null, Modifier.size(18.dp))
-                AnimatedNumber(post.views, Modifier.padding(start = 10.dp))
-                Text(" views", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("View insights", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-            }
+        }
+        Column(Modifier.padding(horizontal = 13.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (post.likes > 0 && post.publishing?.hideLikes != true) LikedByRow(post)
             post.publishing?.let { opt ->
                 val labels = listOfNotNull(opt.collaborator?.let { "With @" + it.username }, opt.tag.takeIf { it.isNotBlank() }?.let { "@$it" },
@@ -218,15 +225,16 @@ private fun CountAction(
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(onClick = onClick),
+        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(start = 12.dp, end = if (count > 0) 2.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, description, Modifier.padding(horizontal = 8.dp).size(25.dp), tint = tint)
-        if (count > 0) Text(
-            "  ${formatCount(count)}",
-            fontWeight = FontWeight.SemiBold,
-            style = MaterialTheme.typography.bodyMedium
-        )
+        Icon(icon, description, Modifier.size(27.dp), tint = tint)
+        if (count > 0) {
+            Spacer(Modifier.width(4.dp))
+            Text(remember(count) { formatCount(count, uppercase = true) },
+                fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 19.sp, maxLines = 1)
+        }
     }
 }
 
@@ -235,11 +243,11 @@ private fun LikedByRow(post: Post) {
     val faces = post.sampledLikers.take(3)
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (faces.isNotEmpty()) {
-            Box(Modifier.width((18 * (faces.size - 1) + 26).dp).height(26.dp)) {
+            Box(Modifier.width((14 * (faces.size - 1) + 22).dp).height(22.dp)) {
                 faces.forEachIndexed { index, person ->
                     Avatar(
                         person,
-                        Modifier.size(26.dp).offset(x = (index * 18).dp)
+                        Modifier.offset(x = (index * 14).dp).size(22.dp)
                             .border(1.5.dp, MaterialTheme.colorScheme.background, CircleShape)
                     )
                 }
@@ -247,10 +255,16 @@ private fun LikedByRow(post: Post) {
             Spacer(Modifier.width(10.dp))
         }
         val name = faces.firstOrNull()?.username
-        Text(
-            if (name != null) "Liked by $name and others" else "${formatCount(post.likes)} likes",
-            style = MaterialTheme.typography.bodyMedium
-        )
+        Text(buildAnnotatedString {
+            if (name == null) {
+                append(formatCount(post.likes, uppercase = true))
+                append(if (post.likes == 1L) " like" else " likes")
+            } else {
+                append("Liked by ")
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(name) }
+                if (post.likes > 1) append(" and others")
+            }
+        }, fontSize = 15.sp, lineHeight = 19.sp)
     }
 }
 

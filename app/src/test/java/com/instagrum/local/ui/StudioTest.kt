@@ -150,6 +150,46 @@ class StudioTest {
         }
     }
 
+    private fun openPopularPhoto(scale: Float = 1f) {
+        val photo = posts.first().copy(likes = 49_700, commentCount = 18, views = 180_000,
+            liked = true, sampledLikers = com.instagrum.local.simulation.creators.take(3))
+        state.value = state.value.copy(posts = listOf(photo))
+        launch(scale)
+        ui.onNodeWithTag("grid-frame0").performClick()
+    }
+
+    @Test fun postMetricsStayAligned() {
+        openPopularPhoto()
+        capture("post-metrics")
+        val buttons = listOf("Like post", "Open comments", "Send post", "Save post").map {
+            ui.onNodeWithContentDescription(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+        val insights = ui.onNodeWithText("View insights").assertIsDisplayed()
+        assertTrue("Insights above actions", insights.fetchSemanticsNode().boundsInRoot.bottom <= buttons.first().top)
+        buttons.forEach {
+            assertEquals(buttons.first().center.y, it.center.y, 1f)
+            assertTrue(it.width >= 48 && it.height >= 48)
+        }
+        buttons.zipWithNext().forEach { (left, right) -> assertTrue(left.right <= right.left) }
+        listOf("49.7K", "18").forEachIndexed { i, value ->
+            val count = ui.onNodeWithText(value, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertEquals(buttons[i].center.y, count.center.y, 1f)
+        }
+        insights.performClick()
+        ui.onNodeWithText("Post insights").assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers = "w360dp-h780dp-mdpi")
+    fun postMetricsAtLargeType() {
+        state.value = state.value.copy(settings = state.value.settings.copy(darkMode = false))
+        openPopularPhoto(1.3f)
+        capture("post-large-type")
+        ui.onNodeWithContentDescription("Save post").assertIsDisplayed().performClick()
+        ui.runOnIdle { assertTrue(state.value.posts.single().saved) }
+        ui.onNodeWithContentDescription("Open comments").performClick()
+        ui.onNodeWithTag("commentInput").assertIsDisplayed()
+    }
+
     @Test fun contactSheet() {
         launch()
         ui.onNodeWithText(profile.username).assertIsDisplayed()
