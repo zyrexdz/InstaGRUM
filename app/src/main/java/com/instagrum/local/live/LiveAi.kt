@@ -62,6 +62,8 @@ internal class LiveAi(
     private val claude = provider == Provider.Claude
     val host: String = url?.host.orEmpty()
 
+    private val inferHub = host == "inferhub.dev" || host.endsWith(".inferhub.dev")
+
     private fun Request.Builder.authorize(): Request.Builder = apply {
         if (claude) {
             header("x-api-key", key)
@@ -81,9 +83,10 @@ internal class LiveAi(
         }
         val body = buildJsonObject {
             put("model", model)
-            // Reasoning models spend output tokens thinking before emitting the short chat lines.
-            put("max_tokens", maxOf(2048, 256 + styles.size * 80))
+            // Leave room for a model that still reasons, and ask InferHub routes to skip thinking.
+            put("max_tokens", maxOf(4096, 512 + styles.size * 120))
             put("stream", false)
+            if (inferHub) put("reasoning_effort", "none")
             if (claude) put("system", CHAT_INSTRUCTION)
             putJsonArray("messages") {
                 if (!claude) addJsonObject { put("role", "system"); put("content", CHAT_INSTRUCTION) }
@@ -99,8 +102,9 @@ internal class LiveAi(
         val encoded = Base64.getEncoder().encodeToString(image)
         val body = buildJsonObject {
             put("model", visionModel)
-            put("max_tokens", 2048)
+            put("max_tokens", 4096)
             put("stream", false)
+            if (inferHub) put("reasoning_effort", "none")
             if (claude) put("system", VISION_INSTRUCTION)
             putJsonArray("messages") {
                 if (!claude) addJsonObject { put("role", "system"); put("content", VISION_INSTRUCTION) }
@@ -188,8 +192,9 @@ internal class LiveAi(
         }
         val body = buildJsonObject {
             put("model", model)
-            put("max_tokens", 2048)
+            put("max_tokens", 4096)
             put("stream", false)
+            if (inferHub) put("reasoning_effort", "none")
             if (claude) put("system", POST_INSTRUCTION)
             putJsonArray("messages") {
                 if (!claude) addJsonObject { put("role", "system"); put("content", POST_INSTRUCTION) }
