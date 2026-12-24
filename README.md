@@ -181,7 +181,7 @@ Both files are gitignored. **Keep the `.jks` somewhere safe** — lose it and yo
 
 **`Permission denied` running gradlew** — `chmod +x gradlew`.
 
-**`App not installed` on your phone** — the installed copy was signed with a different key. Uninstall it first, then install again.
+**`App not installed` on your phone** — keep your installed copy and data. Check free space, version code and signing certificate. Android requires the same package and compatible signing key. A fresh CI debug key or a new release key cannot update a differently signed installation. Use the original signing environment and a higher version code; back up your accounts with media first.
 
 **Build hangs on Windows** — a stale daemon. Run `./gradlew --stop` and try again.
 
