@@ -56,7 +56,8 @@ fun CameraCapture(
     onRecordingFinished: (Media) -> Unit = {},
     onRecordingProgress: (Float) -> Unit = {},
     externalZoom: Float = 1f,
-    onZoomChanged: ((Float) -> Unit)? = null
+    onZoomChanged: ((Float) -> Unit)? = null,
+    onZoomLimit: ((Float) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -154,6 +155,7 @@ fun CameraCapture(
                         val observer = androidx.lifecycle.Observer<androidx.camera.core.ZoomState> { state ->
                             minZoom = state.minZoomRatio
                             maxZoom = state.maxZoomRatio.coerceAtMost(8f)
+                            onZoomLimit?.invoke(maxZoom)
                             zoomRatio = state.zoomRatio
                         }
                         zoom.observe(owner, observer)
@@ -169,7 +171,7 @@ fun CameraCapture(
                     provider?.unbindAll(); capture = null; movie = null; cameraInstance = null
                 }
             }
-            if (maxZoom > 1.05f) {
+            if (maxZoom > 1.05f && onZoomChanged == null) {
                 Surface(
                     onClick = {
                         val nextZoom = if (zoomRatio < 1.85f) 2f.coerceAtMost(maxZoom) else 1f

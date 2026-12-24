@@ -63,13 +63,14 @@ fun InstaApp(state: AppState, onAction: (Action) -> Unit, backup: BackupActions?
             else -> session.tab
         }
         val flight = remember { Flight() }
+        val frontLens = rememberSaveable { mutableStateOf(false) }
         val milestone = audienceMilestone(state.profile.followers, route == "profile" && session.openPostId == null)
         Box(Modifier.fillMaxSize()) {
             when (route) {
                 "story" -> StoryViewer(state, session.openStoryId!!, onAction)
                 "settings" -> SettingsScreen(state, onAction, backup)
-                "create" -> CreateScreen(state, onAction, flight)
-                "live" -> LiveScreen(state, onAction)
+                "create" -> CreateScreen(state, onAction, flight, frontLens)
+                "live" -> LiveScreen(state, onAction, frontLens)
                 "history" -> LiveHistory(state, onAction)
                 "archive" -> StoryArchive(state, onAction)
                 "reels", "explore" -> ReelsScreen(state, onAction)
