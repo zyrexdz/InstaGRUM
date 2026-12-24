@@ -65,6 +65,8 @@ data class Post(
     val sampledLikers: List<FakePerson> = emptyList(),
     @Serializable(with = RecentIds::class)
     val likerIds: Set<String> = emptySet(),
+    val publishing: Publishing? = null,
+    val votes: Map<String, Boolean> = emptyMap(),
 )
 
 @Serializable
@@ -82,6 +84,7 @@ data class Story(
     val publishedAtSimulation: Double = 0.0,
     val viewers: List<StoryVisit> = emptyList(),
     val insights: StoryInsights = StoryInsights(),
+    val answers: Map<String, String> = emptyMap(),
     val reactionCounts: Map<String, Long> = emptyMap(),
     val overlay: StoryOverlay = StoryOverlay(),
 )
@@ -203,6 +206,7 @@ data class LiveSession(
     val phaseUntil: Double = 0.0,
     val phaseMultiplier: Double = 1.0,
     val initialized: Boolean = false,
+    val room: Room = Room(),
     val gainedFollowers: List<FakePerson> = emptyList(),
 )
 
@@ -231,6 +235,7 @@ data class CreationDraft(
     val potential: Int = 35,
     val highlight: String = "",
     val liveConfig: LiveConfig = LiveConfig(),
+    val publishing: Publishing = Publishing(),
     val stage: String = "camera",
     val overlay: StoryOverlay = StoryOverlay(),
 )
@@ -266,4 +271,5 @@ data class AppState(
     val acknowledgedFollowers: Long = 0L,
     val acknowledgedLikes: Long = 0L,
     val lastSimulationAt: Long = 0L,
+    val community: Community = Community(),
 )

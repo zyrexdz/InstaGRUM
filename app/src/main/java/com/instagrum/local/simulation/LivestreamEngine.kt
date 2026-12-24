@@ -123,7 +123,8 @@ object LivestreamEngine {
         audience = audience.filter { it.leavesAt > elapsed }
         val namedArrivals = arrivals.coerceAtMost((120 - audience.size).coerceAtLeast(0))
         val newViewers = (0 until namedArrivals).map { i ->
-            val actor = CommentGenerator.person((rng.seed and 0x7fffffff).toInt().mod(1_900_000) + i)
+            val guest = CommentGenerator.person((rng.seed and 0x7fffffff).toInt().mod(1_900_000) + i)
+            val actor = if (i == 0) s.room.regulars.firstOrNull { fan -> audience.none { it.person.id == fan.id } } ?: guest else guest
             rng.next()
             val stay = rng.logNormal(averageStay, 1.05).coerceIn(8.0, 2400.0)
             LiveViewer(actor, elapsed, elapsed + stay, rng.next() < .22)
@@ -150,7 +151,13 @@ object LivestreamEngine {
                 recentTexts = chat.map { it.text }
             ).copy(person = person)
             rng.next()
-            chat = (chat + comment).takeLast(80)
+            val memory = s.room.memories[person.id]
+            val spoken = when {
+                chat.lastOrNull()?.own == true -> person.answer(chat.last().text, memory)
+                memory != null && chat.none { it.person.id == person.id } -> "Any updates on ‘$memory’?"
+                else -> comment.text
+            }
+            chat = (chat + comment.copy(text = spoken)).takeLast(80)
         }
         val likes = timing.events(
             "likes",
@@ -166,7 +173,21 @@ object LivestreamEngine {
         val bulkDepartures = (departures - sampledDepartures).coerceAtLeast(0)
         val bulkFollowers = timing.events("live-follow", bulkDepartures * .025, 1_000_000).toLong()
         val followers = followActors.size.toLong() + bulkFollowers
+        var room = s.room
+        if (room.sampledAt < 0 || elapsed - room.sampledAt >= 5) {
+            room = room.copy(sampledAt = elapsed.toInt(), samples = (room.samples + viewerCount).takeLast(1440))
+        }
+        if (room.question.isNotEmpty() && room.voters.size < 500) {
+            val voters = room.voters.toMutableMap()
+            audience.take(viewerCount).forEach { viewer ->
+                val hash = (viewer.person.id + room.question).hashCode()
+                if (voters.size < 500 && elapsed - viewer.joinedAt > hash.mod(20) && hash.mod(3) != 0)
+                    voters[viewer.person.id] = hash.mod(2) == 0
+            }
+            room = room.copy(voters = voters)
+        }
         return s.copy(
+            room = room,
             elapsedSeconds = elapsed,
             viewers = viewerCount,
             peakViewers = max(s.peakViewers, viewerCount),

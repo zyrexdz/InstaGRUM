@@ -96,11 +96,11 @@ object SimulationEngine {
         var ambientUntil = s.engine.ambientUntil
         var ambient = if (ambientUntil > elapsed) s.engine.ambientMultiplier else 1.0
         var live = s.activeLive
-        val hasContent = s.posts.isNotEmpty() || (followerCount > 0 && s.stories.any { it.expiresAt > now })
+        val hasContent = s.posts.any { it.publishing?.profileOnly != true } || (followerCount > 0 && s.stories.any { it.expiresAt > now })
         val types = EventKind.entries.filter {
             it in settings.enabledEvents && when (it) {
                 EventKind.MANUAL -> false
-                EventKind.VIRAL, EventKind.REPOST, EventKind.REEL_SPIKE -> s.posts.any { post -> !post.frozen && (it != EventKind.REEL_SPIKE || post.media.kind != MediaKind.IMAGE) }
+                EventKind.VIRAL, EventKind.REPOST, EventKind.REEL_SPIKE -> s.posts.any { post -> !post.frozen && post.publishing?.profileOnly != true && (it != EventKind.REEL_SPIKE || post.media.kind != MediaKind.IMAGE) }
                 EventKind.LIVE_SPIKE, EventKind.RAID -> live != null
                 EventKind.STORY_SPIKE -> s.stories.any { story -> story.expiresAt > now }
                 else -> hasContent
@@ -113,7 +113,7 @@ object SimulationEngine {
         ) {
             val kind = types[rng.int(types.size)]
             val eligible =
-                s.posts.filter { !it.frozen && (kind != EventKind.REEL_SPIKE || it.media.kind != MediaKind.IMAGE) }
+                s.posts.filter { !it.frozen && it.publishing?.profileOnly != true && (kind != EventKind.REEL_SPIKE || it.media.kind != MediaKind.IMAGE) }
             val post = eligible.getOrNull(rng.int(eligible.size))
             when (kind) {
                 EventKind.STORY_SPIKE -> storySurgeUntil = elapsed + 600
@@ -181,13 +181,15 @@ object SimulationEngine {
             if (it.kind == InteractionKind.LIKE) pendingLikes.add(it.postId to it.person.id)
             if (it.kind == InteractionKind.FOLLOW) pendingFollows.add(it.person.id)
         }
+        var community = s.community
         val posts = s.posts.map { post ->
-            if (post.frozen) return@map post
+            if (post.frozen || post.publishing?.profileOnly == true) return@map post
             val age = (elapsed - post.publishedAtSimulation).coerceAtLeast(0.0)
             val distributionRate = if (post.media.kind == MediaKind.REEL) g.reelViewsPerHour else g.postViewsPerHour
             val wave = viral.filter { it.postId == post.id }.maxOfOrNull { viralMultiplier(it, elapsed) } ?: 1.0
             val appeal = contentAppeal(post.id, post.viralPotential)
             val attention = contentAttention(age, post.media.kind == MediaKind.REEL)
+            var votes = post.votes
             val postWave = if (post.media.kind == MediaKind.REEL) 1.25 else 1.0
 
             val followerRate = if (distributionRate <= 0.0) 0.0 else (
@@ -212,6 +214,8 @@ object SimulationEngine {
             val namedViews = count.coerceAtMost(60)
             repeat(namedViews) {
                 val actor = person()
+                if (!post.publishing?.poll.isNullOrBlank() && votes.size < 200 && actor.id !in votes && actor.id.hashCode().mod(5) == 0)
+                    votes = votes + (actor.id to ((actor.id + post.id).hashCode().mod(2) == 0))
                 if (rng.next() < e.likeRate * e.multiplier && actor.id !in post.likerIds && pendingLikes.add(post.id to actor.id)) schedule(
                     InteractionKind.LIKE,
                     actor,
@@ -232,6 +236,7 @@ object SimulationEngine {
             visits = visits.plusStat(bulkVisits.toLong())
             followers = followers.plusStat(bulkFollows.toLong())
             post.copy(
+                votes = votes,
                 views = post.views.plusStat(count.toLong()),
                 likes = post.likes.plusStat(bulkLikes.toLong()),
                 commentCount = post.commentCount.plusStat(bulkComments.toLong())
@@ -249,6 +254,7 @@ object SimulationEngine {
                 timing.events("story:${story.id}", storyAudience * traffic * attention * wave, 2_000_000).toLong()
                     .coerceAtMost(story.targetViews - story.views).toInt()
             val namedStoryViews = count.coerceAtMost(40)
+            var answers = story.answers
             var sample = story.viewers
             var insights = story.insights
             val reactions = story.reactionCounts.toMutableMap()
@@ -270,8 +276,21 @@ object SimulationEngine {
                 if (rng.next() < .04) insights = insights.copy(impressions = insights.impressions + 1)
                 if (rng.next() < .014) insights =
                     insights.copy(profileVisits = insights.profileVisits + 1).also { visits = visits.plusStat(1) }
-                if (story.overlay.sticker.isNotBlank() && rng.next() < .035) insights =
-                    insights.copy(stickerTaps = insights.stickerTaps + 1)
+                if (story.overlay.sticker.isNotBlank() && rng.next() < .035) {
+                    insights = insights.copy(stickerTaps = insights.stickerTaps + 1)
+                    val choice = (story.id + actor.id).hashCode()
+                    val answer = when (story.overlay.sticker) {
+                        "Poll" -> if (choice.mod(2) == 0) "Yes" else "No"
+                        "Quiz" -> if (choice.mod(2) == 0) "True" else "False"
+                        "Emoji slider" -> choice.mod(101).toString() + "%"
+                        "Question" -> actor.answer("Hi", null)
+                        else -> null
+                    }
+                    if (answer != null && answers.size < 150 && actor.id !in answers) {
+                        answers = answers + (actor.id to answer)
+                        if (story.overlay.sticker == "Question") community = community.deliver(Letter(actor, answer, now))
+                    }
+                }
                 if (rng.next() < .009) insights = insights.copy(shares = insights.shares + 1)
                 if (reaction.isNotEmpty()) addActivity(
                     InteractionKind.STORY_REACTION,
@@ -312,6 +331,7 @@ object SimulationEngine {
             }
             story.copy(
                 views = story.views.plusStat(count.toLong()),
+                answers = answers,
                 viewers = sample,
                 insights = insights,
                 reactionCounts = reactions
@@ -357,7 +377,20 @@ object SimulationEngine {
                         ).copy(person = item.person)
                         rng.next()
                         val root = p.comments.filter { it.parentId == null }.let { it.getOrNull(rng.int(it.size)) }
-                        val comment = generated.copy(parentId = if (root != null && rng.next() < .12) root.id else null)
+                        val memory = community.memories[item.person.id]
+                        val topic = p.caption.ifBlank { p.location }.take(40)
+                        val reply = when {
+                            !p.publishing?.prompt.isNullOrBlank() -> item.person.answer(p.publishing!!.prompt, null)
+                            memory != null && memory != topic -> "This reminds me of your ‘$memory’ post!"
+                            else -> generated.text
+                        }
+                        if (topic.isNotBlank() && (memory != null || community.memories.size < 64)) {
+                            community = community.copy(memories = community.memories + (item.person.id to topic))
+                        }
+                        if (item.id.hashCode().mod(97) == 0 && community.mail.none { it.peer.id == item.person.id }) {
+                            community = community.deliver(Letter(item.person, "Want to make a post together?", now, invitation = true))
+                        }
+                        val comment = generated.copy(text = reply, parentId = if (root != null && rng.next() < .12) root.id else null)
                         posts[pIndex] = p.copy(
                             commentCount = p.commentCount.plusStat(1),
                             comments = (p.comments + comment).threadWindow()
@@ -384,6 +417,7 @@ object SimulationEngine {
                         "🥹🫶"
                     )[rng.int(6)]
                     stories[tIndex] = story.copy(insights = story.insights.copy(replies = story.insights.replies + 1))
+                    community = community.deliver(Letter(item.person, "Replied to your story: $message", now))
                     addActivity(item.kind, item.person, item.id, storyId = story.id, text = message)
                 }
 
@@ -409,7 +443,22 @@ object SimulationEngine {
                 history = (listOf(live) + history).take(30); live = null
             }
         }
+        // Sample the simulation without consuming its random stream or inventing prior history.
+        val last = community.history.lastOrNull()
+        if (last == null || now - last.time >= 3_600_000L) {
+            val point = Sample(now, followers, posts.sumOf { it.views }, posts.sumOf { it.likes + it.commentCount })
+            community = community.copy(history = (community.history + point).takeLast(720))
+        }
+        if (community.mail.isNotEmpty()) {
+            for (sent in community.mail.asReversed().distinctBy { it.peer.id }) {
+                if (sent.own && now - sent.at >= 3200L + sent.peer.id.hashCode().mod(4000)) {
+                    val reply = sent.peer.answer(sent.text, community.memories[sent.peer.id])
+                    community = community.deliver(Letter(sent.peer, reply, now))
+                }
+            }
+        }
         return s.copy(
+            community = community,
             profile = s.profile.copy(followers = followers, visits = visits),
             posts = posts,
             stories = stories,

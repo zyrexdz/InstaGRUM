@@ -3,6 +3,10 @@ package com.instagrum.local.model
 sealed interface Action {
     data class Navigate(val screen: String = "main", val tab: String = "home") : Action
     data class SwitchAccount(val id: String) : Action
+    data class LikeCreator(val id: String) : Action
+    data class Message(val peer: FakePerson, val text: String) : Action
+    data class Accept(val peer: FakePerson) : Action
+    data class LivePoll(val question: String) : Action
     data object CreateAccount : Action
     data class OpenPost(val id: String?) : Action
     data class OpenStory(val id: String?, val progress: Float = 0f, val highlight: String? = null) : Action
@@ -20,7 +24,7 @@ sealed interface Action {
     data class CreatePost(
         val media: Media, val caption: String, val location: String,
         val likes: Long, val comments: Long, val views: Long, val viralPotential: Int,
-        val returnToGrid: Boolean = false
+        val returnToGrid: Boolean = false, val publishing: Publishing? = null
     ) : Action
 
     data class CreateStory(

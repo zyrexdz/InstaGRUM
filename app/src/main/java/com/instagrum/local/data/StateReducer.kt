@@ -24,6 +24,16 @@ object StateReducer {
             own = true
         )
         return when (action) {
+            is Action.LikeCreator -> {
+                val liked = s.community.likedCreators
+                s.copy(community = s.community.copy(likedCreators = if (action.id in liked) liked - action.id else liked + action.id))
+            }
+            is Action.Message -> if (action.text.isBlank()) s else s.copy(community = s.community.accept(action.peer)
+                .deliver(Letter(action.peer, action.text.trim().take(1000), now, own = true, read = true)))
+            is Action.Accept -> s.copy(community = s.community.accept(action.peer))
+            is Action.LivePoll -> s.copy(activeLive = s.activeLive?.let { live ->
+                live.copy(room = live.room.copy(question = action.question.trim().take(100), voters = emptyMap()))
+            })
             is Action.SwitchAccount, Action.CreateAccount -> s
             is Action.CompleteProfile -> {
                 val base = if (action.keepContent) s else InitialState.create(now).copy(
@@ -158,6 +168,7 @@ object StateReducer {
                     action.comments.stat(),
                     action.views.stat(),
                     sample,
+                    publishing = action.publishing,
                     viralPotential = action.viralPotential.coerceIn(0, 100),
                     publishedAtSimulation = s.engine.elapsedSeconds
                 )
@@ -237,6 +248,7 @@ object StateReducer {
 
             is Action.Follow -> {
                 val person = s.people.find { it.id == action.personId }
+                    ?: com.instagrum.local.simulation.creators.find { it.id == action.personId }
                     ?: s.activity.find { it.person.id == action.personId }?.person ?: s.posts.flatMap { it.comments }
                         .find { it.person.id == action.personId }?.person
                     ?: s.activeLive?.chat?.find { it.person.id == action.personId }?.person
@@ -312,6 +324,8 @@ object StateReducer {
                         id,
                         config,
                         now,
+                        room = Room(regulars = (s.community.friends + s.people.takeLast(24)).distinctBy { it.id }.take(24),
+                            memories = s.community.memories),
                         viewers = config.startingViewers,
                         peakViewers = config.startingViewers,
                         seed = now
@@ -323,7 +337,7 @@ object StateReducer {
                 activeLive = null,
                 liveHistory = s.activeLive?.let { (listOf(it.copy(endedAt = now)) + s.liveHistory).take(30) }
                     ?: s.liveHistory,
-                session = UiSession(screen = "history"))
+                session = UiSession(screen = "recap"))
 
             Action.LiveLike -> s.copy(activeLive = s.activeLive?.let { it.copy(likes = (it.likes + 1).stat()) })
             Action.LiveHype -> s.copy(activeLive = s.activeLive?.let {
