@@ -1,6 +1,7 @@
 package com.instagrum.local.ui
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
@@ -341,6 +342,24 @@ class StudioTest {
         ui.onNodeWithText("gpt-4o-mini").assertIsDisplayed()
         ui.onNodeWithText("Custom").performClick()
         ui.onNodeWithText("OpenAI-compatible HTTPS URL").assertIsDisplayed()
+        ui.onNodeWithText("Vision model (optional)").assertExists()
+    }
+
+    @Test fun visionFrameIsCompressedJpegUnder768() {
+        val file = File(ui.activity.cacheDir, "vision-frame-test.jpg")
+        val source = Bitmap.createBitmap(1200, 1600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.rgb(40, 120, 200))
+        }
+        file.outputStream().use { source.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        source.recycle()
+        val bytes = compressVisionFrame(file)
+        assertNotNull(bytes)
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes!!, 0, bytes.size, opts)
+        assertTrue(opts.outWidth in 1..768 && opts.outHeight in 1..768)
+        assertEquals(768, maxOf(opts.outWidth, opts.outHeight))
+        assertTrue(bytes.size < 200_000)
+        file.delete()
     }
 
     @Test fun discoverLocalPostsAndActivity() {

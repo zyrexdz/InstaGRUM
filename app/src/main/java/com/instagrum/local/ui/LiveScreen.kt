@@ -81,9 +81,13 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
     var notice by remember { mutableStateOf("") }
     val appContext = LocalContext.current.applicationContext
     val ai = remember(appContext) { AiControls(appContext) }
+    val cover = live.config.thumbnail.takeIf { it.path.isNotBlank() }
+    val visionAvailable = !muted && !paused && camera && cover == null && live.endedAt == null
     if (!muted && !paused && panel != Panel.End && live.endedAt == null) {
-        Listen(ai, live, silenced, dispatch)
+        Listen(ai, live, silenced, dispatch) { visionAvailable }
     }
+    val aiOn = ai.active != null
+    LaunchedEffect(aiOn, live.id) { dispatch(Action.LiveAiMode(aiOn)) }
     val arrival = live.audience.lastOrNull()
     LaunchedEffect(arrival?.person?.id) {
         notice = ""
@@ -94,7 +98,6 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
         }
     }
     var pinned by remember { mutableStateOf<Comment?>(null) }
-    val cover = live.config.thumbnail.takeIf { it.path.isNotBlank() }
     val haptic = LocalHapticFeedback.current
     val focus = LocalFocusManager.current
     val hype = live.hypeUntil > live.elapsedSeconds
@@ -112,7 +115,8 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
             }
             cover != null -> MediaContent(cover, Modifier.fillMaxSize())
             else -> CameraCapture(front, modifier = Modifier.fillMaxSize(), externalZoom = zoom,
-                onZoomChanged = { zoom = it }, onZoomLimit = { maxZoom = it })
+                onZoomChanged = { zoom = it }, onZoomLimit = { maxZoom = it },
+                visionRequest = ai.visionRequest, onVisionFrame = ai::deliverFrame)
         }
         Box(Modifier.fillMaxSize().background(shade))
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().graphicsLayer {
@@ -125,6 +129,8 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
                     ai.error.isNotBlank() -> "AI off · " + ai.error.lines().first().take(95)
                     muted || paused || !ai.listening -> "AI paused"
                     live.viewers == 0 -> "AI listening · Waiting for viewers"
+                    ai.visionError.isNotBlank() -> "AI listening · Voice only (vision failed)"
+                    ai.active?.visionModel?.isNotBlank() == true -> "AI listening · Voice + vision"
                     else -> "AI listening · English"
                 }
                 Text(status, Modifier.padding(start = 12.dp).background(Scrim, RoundedCornerShape(12.dp))
@@ -198,7 +204,7 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
         }
     }
     when (panel) {
-        Panel.Ai -> LiveAiPanel(ai) { open(null) }
+        Panel.Ai -> LiveAiPanel(ai, onActiveChange = { dispatch(Action.LiveAiMode(it)) }) { open(null) }
         Panel.End -> EndLive({ open(null) }) { dispatch(Action.StopLive) }
         Panel.Share -> ShareText("Share live title", "@" + profile.username + " · " + live.config.title) { open(null) }
         Panel.Comment, Panel.Viewers, Panel.Options -> ModalBottomSheet(onDismissRequest = { open(null) },

@@ -67,6 +67,7 @@ sealed interface Action {
     data object LiveHype : Action
     data object LiveDehype : Action
     data class AudienceReply(val liveId: String, val viewerId: String, val text: String) : Action
+    data class LiveAiMode(val enabled: Boolean) : Action
     data class LiveComment(val text: String) : Action
     data object ReadEvents : Action
     data object Refresh : Action

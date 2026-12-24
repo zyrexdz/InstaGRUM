@@ -23,6 +23,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.instagrum.local.live.*
 import com.instagrum.local.model.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal class AiControls(private val store: AiSettingsStore?) {
     constructor(context: Context) : this(AiSettingsStore(context.noBackupFilesDir))
@@ -32,13 +34,19 @@ internal class AiControls(private val store: AiSettingsStore?) {
     var endpoint by mutableStateOf(saved?.endpoint.orEmpty())
     var secret by mutableStateOf(saved?.key.orEmpty())
     var economy by mutableStateOf(saved?.economy ?: true)
+    var visionModel by mutableStateOf(saved?.visionModel.orEmpty())
     var hasSaved by mutableStateOf(saved != null)
     var active by mutableStateOf<LiveAi?>(null)
     var error by mutableStateOf("")
     var listening by mutableStateOf(false)
+    var visionError by mutableStateOf("")
+    var visionRequest by mutableIntStateOf(0)
+    private var frameWaiter: CompletableDeferred<ByteArray?>? = null
+
+    fun buildConfig(): LiveAi = LiveAi(provider, secret, model, endpoint, economy, visionModel)
 
     fun persist() {
-        store?.save(SavedAiSettings(provider, model, endpoint, secret, economy))
+        store?.save(SavedAiSettings(provider, model, endpoint, secret, economy, visionModel))
         hasSaved = store != null
     }
 
@@ -47,7 +55,9 @@ internal class AiControls(private val store: AiSettingsStore?) {
         provider = option
         model = option.model
         secret = ""
+        visionModel = ""
         error = ""
+        visionError = ""
         persist()
     }
 
@@ -56,18 +66,29 @@ internal class AiControls(private val store: AiSettingsStore?) {
         if (trimmed != endpoint) {
             endpoint = trimmed
             secret = ""
+            visionModel = ""
             error = ""
+            visionError = ""
             persist()
         }
     }
 
     fun updateModel(value: String) {
         model = value.trim()
+        error = ""
+        visionError = ""
+        persist()
+    }
+
+    fun updateVisionModel(value: String) {
+        visionModel = value.trim()
+        visionError = ""
         persist()
     }
 
     fun updateSecret(value: String) {
         secret = value.trim()
+        error = ""
         persist()
     }
 
@@ -83,15 +104,40 @@ internal class AiControls(private val store: AiSettingsStore?) {
         endpoint = ""
         secret = ""
         economy = true
+        visionModel = ""
         error = ""
+        visionError = ""
         active = null
         hasSaved = false
+    }
+
+    suspend fun captureFrame(): ByteArray? {
+        if (frameWaiter != null) return null
+        val waiter = CompletableDeferred<ByteArray?>()
+        frameWaiter = waiter
+        visionRequest++
+        return try {
+            withTimeoutOrNull(7000L) { waiter.await() }
+        } finally {
+            if (frameWaiter === waiter) frameWaiter = null
+        }
+    }
+
+    fun deliverFrame(bytes: ByteArray?) {
+        frameWaiter?.complete(bytes)
     }
 }
 
 @Composable
-internal fun Listen(ai: AiControls, live: LiveSession, silenced: Set<String>, dispatch: (Action) -> Unit) {
+internal fun Listen(
+    ai: AiControls,
+    live: LiveSession,
+    silenced: Set<String>,
+    dispatch: (Action) -> Unit,
+    visionAvailable: () -> Boolean,
+) {
     val config = ai.active ?: return
+    val canSee by rememberUpdatedState(visionAvailable)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val context = LocalContext.current.applicationContext
     val room by rememberUpdatedState(live)
@@ -102,8 +148,22 @@ internal fun Listen(ai: AiControls, live: LiveSession, silenced: Set<String>, di
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 ai.listening = true
                 try {
-                    audienceLoop(englishSpeech(context), { room }, { muted }, SystemClock::elapsedRealtime,
-                        config.interval, config::react) { if (ai.active === config) send(it) }
+                    audienceLoop(
+                        speech = englishSpeech(context),
+                        room = { room },
+                        muted = { muted },
+                        now = SystemClock::elapsedRealtime,
+                        interval = config.interval,
+                        generate = { words, scene, previous, styles ->
+                            config.react(words, previous, styles, scene)
+                        },
+                        post = { if (ai.active === config) send(it) },
+                        visionModel = config.visionModel,
+                        capture = { ai.captureFrame() },
+                        observe = config::observe,
+                        canCapture = { canSee() },
+                        onVisionError = { ai.visionError = "Vision error: " + it.userMessage(config.host) },
+                    )
                 } finally { ai.listening = false }
             }
         } catch (e: CancellationException) {
@@ -111,19 +171,22 @@ internal fun Listen(ai: AiControls, live: LiveSession, silenced: Set<String>, di
         } catch (e: Exception) {
             ai.active = null
             ai.error = e.userMessage(config.host)
+            send(Action.LiveAiMode(false))
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun LiveAiPanel(ai: AiControls, dismiss: () -> Unit) {
+internal fun LiveAiPanel(ai: AiControls, onActiveChange: (Boolean) -> Unit = {}, dismiss: () -> Unit) {
     val context = LocalContext.current
     var pending by remember { mutableStateOf<LiveAi?>(null) }
     fun enable(config: LiveAi) {
         ai.persist()
         ai.active = config
         ai.error = ""
+        ai.visionError = ""
+        onActiveChange(true)
         dismiss()
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -137,7 +200,13 @@ internal fun LiveAiPanel(ai: AiControls, dismiss: () -> Unit) {
             Text("AI audience", style = MaterialTheme.typography.titleLarge)
             if (ai.active != null) {
                 Text(ai.provider.label + " · English (US) · " + if (ai.listening) "Listening" else "Paused")
-                Button(onClick = { ai.active = null; ai.error = ""; dismiss() }, Modifier.fillMaxWidth()) { Text("Turn off AI") }
+                Button(onClick = {
+                    ai.active = null
+                    ai.error = ""
+                    ai.visionError = ""
+                    onActiveChange(false)
+                    dismiss()
+                }, Modifier.fillMaxWidth()) { Text("Turn off AI") }
                 return@Column
             }
             Text("Simulated viewers react to your voice. Android recognizes English (US) on device when available, otherwise its speech service may send audio online.", style = MaterialTheme.typography.bodyMedium)
@@ -164,9 +233,13 @@ internal fun LiveAiPanel(ai: AiControls, dismiss: () -> Unit) {
                 }
                 Switch(ai.economy, ai::updateEconomy)
             }
-            Text("Short transcripts go to the selected provider, which may charge you. Settings and API key are saved encrypted on this device, excluded from backups. Replies are saved with chat.", style = MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(ai.visionModel, ai::updateVisionModel, Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text("Vision model (optional)") },
+                supportingText = { Text("Uses the same provider and API key. When you are quiet, this model looks at the camera and tells the main model what it sees.") })
+            Text("Only AI-generated viewers comment while AI is on. Short transcripts and camera frames go to the selected provider, which may charge you. Settings, API key and vision model are saved encrypted on this device, excluded from backups.", style = MaterialTheme.typography.bodyMedium)
             if (ai.error.isNotEmpty()) Text(ai.error, color = MaterialTheme.colorScheme.error)
-            val config = LiveAi(ai.provider, ai.secret, ai.model, ai.endpoint, ai.economy)
+            if (ai.visionError.isNotEmpty()) Text(ai.visionError, color = MaterialTheme.colorScheme.error)
+            val config = ai.buildConfig()
             Button(onClick = {
                 if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) enable(config)
                 else { pending = config; permission.launch(Manifest.permission.RECORD_AUDIO) }

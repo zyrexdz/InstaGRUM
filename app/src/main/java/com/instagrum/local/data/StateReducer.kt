@@ -362,6 +362,15 @@ object StateReducer {
                     totalComments = (live.totalComments + 1).stat(), lastReactionAt = now))
             }
 
+            is Action.LiveAiMode -> s.copy(activeLive = s.activeLive?.let { live ->
+                val enabling = action.enabled && !live.aiAudience
+                live.copy(
+                    aiAudience = action.enabled,
+                    // Remove pre-AI local chatter on activation so only AI comments are visible.
+                    chat = if (enabling) live.chat.filter { it.own } else live.chat,
+                )
+            })
+
             is Action.LiveComment -> if (action.text.isBlank()) s else s.copy(activeLive = s.activeLive?.let {
                 it.copy(
                     chat = (it.chat + ownComment(action.text)).takeLast(80),

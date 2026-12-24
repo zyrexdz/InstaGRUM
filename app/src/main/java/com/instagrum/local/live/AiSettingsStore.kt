@@ -16,6 +16,7 @@ internal data class SavedAiSettings(
     val endpoint: String,
     val key: String,
     val economy: Boolean,
+    val visionModel: String = "",
 )
 
 // Ciphertext lives in noBackupFilesDir so API keys are never uploaded by Android backup.
@@ -43,6 +44,7 @@ internal class AiSettingsStore(
             endpoint = json["endpoint"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             key = json["key"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             economy = json["economy"]?.jsonPrimitive?.booleanOrNull ?: true,
+            visionModel = json["visionModel"]?.jsonPrimitive?.contentOrNull.orEmpty(),
         )
     }.getOrNull()
 
@@ -56,6 +58,7 @@ internal class AiSettingsStore(
                 put("endpoint", settings.endpoint)
                 put("key", settings.key)
                 put("economy", settings.economy)
+                put("visionModel", settings.visionModel)
             }.toString().toByteArray(Charsets.UTF_8)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, key())

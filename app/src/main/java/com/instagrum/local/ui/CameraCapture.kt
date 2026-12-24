@@ -1,6 +1,10 @@
 package com.instagrum.local.ui
 
 import android.Manifest
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -39,7 +43,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.instagrum.local.model.Media
 import com.instagrum.local.model.MediaKind
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 
@@ -57,7 +65,9 @@ fun CameraCapture(
     onRecordingProgress: (Float) -> Unit = {},
     externalZoom: Float = 1f,
     onZoomChanged: ((Float) -> Unit)? = null,
-    onZoomLimit: ((Float) -> Unit)? = null
+    onZoomLimit: ((Float) -> Unit)? = null,
+    visionRequest: Int = 0,
+    onVisionFrame: (ByteArray?) -> Unit = {},
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -92,6 +102,8 @@ fun CameraCapture(
     val callback by rememberUpdatedState(onCaptured)
     val recorded by rememberUpdatedState(onRecordingFinished)
     val progress by rememberUpdatedState(onRecordingProgress)
+    val frameCallback by rememberUpdatedState(onVisionFrame)
+    val visionScope = rememberCoroutineScope()
 
     LaunchedEffect(externalZoom, cameraInstance) {
         if (cameraInstance != null && externalZoom in minZoom..maxZoom && externalZoom != zoomRatio) {
@@ -231,6 +243,41 @@ fun CameraCapture(
                 })
         }
     }
+    LaunchedEffect(visionRequest) {
+        if (visionRequest <= 0) return@LaunchedEffect
+        val photo = capture
+        if (photo == null) {
+            frameCallback(null)
+            return@LaunchedEffect
+        }
+        val folder = File(context.cacheDir, "vision").apply { mkdirs() }
+        val file = File(folder, "${UUID.randomUUID()}.jpg")
+        try {
+            photo.takePicture(
+                ImageCapture.OutputFileOptions.Builder(file).build(),
+                ContextCompat.getMainExecutor(context),
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                        visionScope.launch {
+                            val bytes = withContext(Dispatchers.IO) {
+                                runCatching { compressVisionFrame(file) }.getOrNull()
+                            }
+                            file.delete()
+                            frameCallback(bytes)
+                        }
+                    }
+
+                    override fun onError(exception: ImageCaptureException) {
+                        file.delete()
+                        frameCallback(null)
+                    }
+                }
+            )
+        } catch (_: Exception) {
+            file.delete()
+            frameCallback(null)
+        }
+    }
     LaunchedEffect(recording) {
         if (!recording) {
             session?.stop(); session = null; return@LaunchedEffect
@@ -269,4 +316,45 @@ fun CameraCapture(
         delay(MAX_RECORDING_MILLIS)
         session?.stop(); session = null
     }
+}
+
+internal fun compressVisionFrame(file: File): ByteArray? {
+    if (!file.isFile) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 768) sample *= 2
+    val decoded = BitmapFactory.decodeFile(
+        file.path, BitmapFactory.Options().apply { inSampleSize = sample }
+    ) ?: return null
+    val orientation = runCatching {
+        ExifInterface(file.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    val matrix = Matrix()
+    when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+    }
+    val rotated = if (orientation in listOf(
+            ExifInterface.ORIENTATION_ROTATE_90,
+            ExifInterface.ORIENTATION_ROTATE_180,
+            ExifInterface.ORIENTATION_ROTATE_270,
+        )) Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true) else decoded
+    if (rotated !== decoded) decoded.recycle()
+    val maxSide = maxOf(rotated.width, rotated.height)
+    val scaled = if (maxSide > 768) {
+        Bitmap.createScaledBitmap(
+            rotated,
+            (rotated.width * 768f / maxSide).toInt().coerceAtLeast(1),
+            (rotated.height * 768f / maxSide).toInt().coerceAtLeast(1),
+            true,
+        )
+    } else rotated
+    if (scaled !== rotated) rotated.recycle()
+    val out = ByteArrayOutputStream()
+    scaled.compress(Bitmap.CompressFormat.JPEG, 72, out)
+    scaled.recycle()
+    return out.toByteArray().takeIf { it.isNotEmpty() }
 }

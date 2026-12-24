@@ -134,7 +134,8 @@ object LivestreamEngine {
 
         val chatPressure = (viewerCount.toDouble() / audience.size.coerceAtLeast(1)).coerceIn(1.0, 400.0)
         // Give spoken reactions a chance to be read even in very busy rooms.
-        val chatCount = if (s.lastReactionAt > 0 && now - s.lastReactionAt in 0L..4500L) 0 else timing.events(
+        // AI mode exclusively owns viewer comments; never mix in local generated chat.
+        val chatCount = if (s.aiAudience || (s.lastReactionAt > 0 && now - s.lastReactionAt in 0L..4500L)) 0 else timing.events(
             "chat",
             dt * chatters.size * chatPressure * .024 * (c.commentsPerMinute / 35).coerceIn(0.0, 20.0) *
                     settings.liveCommentMultiplier,

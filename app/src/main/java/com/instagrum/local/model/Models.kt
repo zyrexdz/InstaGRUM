@@ -203,6 +203,7 @@ data class LiveSession(
     val audience: List<LiveViewer> = emptyList(),
     val arrivalClock: Double = -1.0,
     @kotlinx.serialization.Transient val lastReactionAt: Long = 0L,
+    @kotlinx.serialization.Transient val aiAudience: Boolean = false,
     val chatClock: Double = -1.0,
     val likeClock: Double = -1.0,
     val phaseUntil: Double = 0.0,
