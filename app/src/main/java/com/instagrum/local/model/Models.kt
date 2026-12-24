@@ -194,6 +194,7 @@ data class LiveSession(
     val likes: Long = 0,
     val totalComments: Long = 0,
     val newFollowers: Long = 0,
+    val bulkNewFollowers: Long = 0,
     val chat: List<Comment> = emptyList(),
     val endedAt: Long? = null,
     val seed: Long = 73492L,

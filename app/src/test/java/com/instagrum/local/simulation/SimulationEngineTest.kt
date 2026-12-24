@@ -208,11 +208,13 @@ class SimulationEngineTest {
         assertTrue(state.liveHistory.isNotEmpty() || state.activeLive != null)
         val follows = state.activity.filter { it.kind == InteractionKind.FOLLOW }
         assertTrue("follow activity cannot exceed follower count", follows.size.toLong() <= state.profile.followers)
-        assertEquals(
-            "stored follower ids must match the follower counter",
-            state.engine.followerIds.size.toLong(),
-            state.profile.followers
+        assertTrue(
+            "stored follower ids cannot exceed the follower counter",
+            state.engine.followerIds.size.toLong() <= state.profile.followers
         )
+        val bulk = state.activeLive?.bulkNewFollowers ?: state.liveHistory.firstOrNull()?.bulkNewFollowers ?: 0L
+        assertTrue("bulk live follows are credited to the profile", bulk > 0 && state.profile.followers >= bulk)
+        assertTrue("live followers count toward profile followers", state.profile.followers > 0)
     }
 
     @Test

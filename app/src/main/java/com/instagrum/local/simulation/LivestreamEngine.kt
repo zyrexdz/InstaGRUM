@@ -200,6 +200,7 @@ object LivestreamEngine {
             likes = s.likes.plusStat(likes.toLong()),
             totalComments = s.totalComments.plusStat(if (chatters.isEmpty()) 0 else chatCount.toLong()),
             newFollowers = s.newFollowers.plusStat(followers),
+            bulkNewFollowers = (s.bulkNewFollowers + bulkFollowers).coerceAtLeast(0),
             gainedFollowers = (s.gainedFollowers + followActors).distinctBy { it.id },
             chat = chat,
             seed = rng.seed,

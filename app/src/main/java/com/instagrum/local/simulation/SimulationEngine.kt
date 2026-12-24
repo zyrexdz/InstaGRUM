@@ -436,7 +436,10 @@ object SimulationEngine {
         var history = s.liveHistory
         if (live != null) {
             val previousFollowers = live.gainedFollowers.map { it.id }.toSet()
+            val previousBulk = live.bulkNewFollowers
             live = LivestreamEngine.step(live, dt, settings, now, followers)
+            val newBulkFollowers = (live.bulkNewFollowers - previousBulk).coerceAtLeast(0)
+            if (newBulkFollowers > 0) followers = followers.plusStat(newBulkFollowers)
             live.gainedFollowers.filter { it.id !in previousFollowers }.forEach { actor ->
                 if (followerIds.add(actor.id)) {
                     followers = followers.plusStat(1)
