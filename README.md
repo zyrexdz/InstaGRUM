@@ -2,9 +2,9 @@
 
 An offline creator simulator for Android. Post a photo from your phone, watch a fictional audience react, then go Live and see who comes back. No login, server or Internet permission.
 
-**Already using GitHub v1.1?** Keep it installed. Version 1.2 uses a different signing key and cannot update v1.1 in place. Uninstalling erases local data.
+**Already using GitHub v1.1?** Keep it installed. Version 1.3 uses a different signing key and cannot update v1.1 in place. Uninstalling erases local data.
 
-[**Download v1.2 APK for a fresh install**](https://github.com/zyrexdz/InstaGRUM/releases/download/v1.2/instagrum.apk) · [Release notes](https://github.com/zyrexdz/InstaGRUM/releases) · [Build from source](#build-from-source)
+[**Download InstaGRUM v1.3 APK**](https://github.com/zyrexdz/InstaGRUM/releases/download/v1.3/instagrum.apk) · [Release notes](https://github.com/zyrexdz/InstaGRUM/releases) · [Build from source](#build-from-source)
 
 [![InstaGRUM 1.2: a photographer’s profile grid, a Live session with chat and floating hearts, and the For you feed](docs/v1.2/creator.png)](docs/v1.2/creator.png)
 
@@ -26,6 +26,16 @@ Start a Live with a three-second countdown. Cancel or press Back before it reach
 
 Returning fans can reference earlier posts. Messages, replies and Live chat come from local rules and templates. The app can use caption topics, but it does not analyze your photos or contact real people.
 
+## Battery and background activity in v1.3
+
+Open **Settings → Battery and background activity** to choose how profiles grow while you’re away.
+
+- **Battery saver** catches up when you reopen a profile, without scheduled background growth.
+- **Balanced** lets Android schedule checks when battery and storage allow.
+- **Real-time** checks more often and keeps a notification visible. It uses more battery.
+
+[See the new battery settings](docs/v1.3/battery.png). Individual profiles can still opt out of activity while away.
+
 ## Accounts and backups
 
 - Tap your username to switch between up to five local profiles. **Add account** opens a form. Back or Cancel leaves the current profile unchanged.
@@ -34,7 +44,7 @@ Returning fans can reference earlier posts. Messages, replies and Live chat come
 
 ## Install or update
 
-InstaGRUM runs on Android 8.0 or later. For a fresh install, open the v1.2 APK on your phone and approve installation from that source if Android asks.
+InstaGRUM runs on Android 8.0 or later. The v1.3 APK has the same package name and signing certificate as GitHub v1.2. Open it over your existing v1.2 installation and choose **Update**.
 
 **Keep your installed copy.** Android requires a matching app ID and signing certificate for an in-place update. A locally built APK may use a different key. If Android rejects an update, do not uninstall or clear storage. Back up your accounts and keep independent copies of your original photos and videos.
 
@@ -51,7 +61,7 @@ Clone the repository and run these commands from the project root:
 ./gradlew assembleRelease
 ```
 
-The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Without a configured release keystore, even `assembleRelease` uses debug signing. The v1.2 APK is a minified release build using this checkout’s debug signing certificate. It does not match the [v1.1 APK](https://github.com/zyrexdz/InstaGRUM/releases/tag/v1.1).
+The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Without a configured release keystore, even `assembleRelease` uses debug signing. The v1.3 APK is a minified release build using this checkout’s debug signing certificate. It does not match the [v1.1 APK](https://github.com/zyrexdz/InstaGRUM/releases/tag/v1.1).
 
 The app uses Kotlin, Jetpack Compose, CameraX and Media3. The screenshot tests exercise the UI with sample media and write native captures to `app/build/studio/`.
 
