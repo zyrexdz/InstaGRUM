@@ -77,6 +77,51 @@ class StudioTest {
         }
     }
 
+    @Test fun dashboardFeedAndMessages() {
+        launch()
+        ui.onNodeWithText("Professional dashboard").performClick()
+        ui.onNodeWithText("Performance").performClick()
+        capture("dashboard")
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithContentDescription("Home").performClick()
+        capture("feed")
+        ui.onAllNodesWithContentDescription("Like photo").onFirst().performClick()
+        ui.onNodeWithContentDescription("Unlike photo").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Messages").performClick()
+        capture("messages")
+        val peer = com.instagrum.local.simulation.creators.first()
+        ui.onAllNodesWithText(peer.username).onFirst().performClick()
+        ui.onNodeWithTag("dmText").performTextInput("Hello")
+        ui.onNodeWithContentDescription("Send message").performClick()
+        ui.runOnIdle {
+            assertEquals("Hello", state.value.community.mail.single().text)
+            state.value = com.instagrum.local.simulation.SimulationEngine.step(state.value, 10.0, now + 10000L)
+            assertFalse(state.value.community.mail.last().own)
+        }
+        capture("thread")
+    }
+
+    @Test fun recentsAndPublishOptions() {
+        state.value = state.value.copy(draft = CreationDraft())
+        launch()
+        ui.onNodeWithContentDescription("create").performClick()
+        capture("recents")
+        ui.onNodeWithContentDescription("Recent media 2").performClick()
+        ui.onNodeWithText("Next").performClick()
+        ui.onNodeWithText("Downtown").performClick()
+        ui.onNodeWithText("Add AI label").performScrollTo()
+        ui.onNodeWithText("Post only to profile").performScrollTo().performClick()
+        ui.onNodeWithText("More options").performScrollTo()
+        capture("options")
+        ui.onNodeWithTag("publishButton").performClick()
+        ui.runOnIdle {
+            val post = state.value.posts.first()
+            assertEquals(posts[1].media, post.media)
+            assertEquals("Downtown", post.location)
+            assertTrue(post.publishing!!.profileOnly)
+        }
+    }
+
     @Test fun contactSheet() {
         launch()
         ui.onNodeWithText(profile.username).assertIsDisplayed()
@@ -245,6 +290,9 @@ class StudioTest {
             assertNull(state.value.activeLive)
             assertEquals(94L, state.value.liveHistory.single().likes)
         }
+        ui.onNodeWithText("Live video ended").assertIsDisplayed()
+        capture("ended")
+        ui.onNodeWithText("View live history").performClick()
         ui.onNodeWithText("Live history").assertIsDisplayed()
         ui.onNodeWithText("Blue hour walk").assertIsDisplayed()
         ui.onNodeWithText("New followers").assertIsDisplayed()
