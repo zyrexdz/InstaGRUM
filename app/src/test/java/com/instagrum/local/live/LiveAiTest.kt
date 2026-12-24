@@ -72,7 +72,7 @@ class LiveAiTest {
             assertEquals(1, styles.size)
             times.add(currentTime)
             listOf(text)
-        }, replies::add)
+        }, { replies.addAll(it) })
         assertEquals(listOf("hello world", "again"), replies.map { it.text })
         assertTrue(replies.all { it.viewerId == "one" })
         assertTrue(times.last() - times.first() >= 15000)
@@ -95,6 +95,49 @@ class LiveAiTest {
         job.cancelAndJoin()
     }
 
+    @Test fun busyRoomGeneratesOneLargeParallelBatch() = runTest {
+        val audience = List(30) { i -> LiveViewer(FakePerson("$i", "viewer$i", "Viewer $i"), 0.0, 90.0, true) }
+        val crowd = live.copy(viewers = 40_000, audience = audience)
+        val speech = MutableSharedFlow<String>()
+        var calls = 0
+        var lineNumber = 0
+        val bursts = mutableListOf<List<Action.AudienceReply>>()
+        val job = launch {
+            audienceLoop(
+                speech = speech,
+                room = { crowd },
+                muted = { emptySet() },
+                now = { currentTime },
+                interval = 6000,
+                generate = { _, _, _, styles ->
+                    calls++
+                    List(styles.size) { "unique chat line ${lineNumber++}" }
+                },
+                post = { bursts.add(it) },
+            )
+        }
+        advanceTimeBy(100)
+        speech.emit("look at this")
+        advanceTimeBy(2_000)
+        runCurrent()
+        val target = targetCommentCount(40_000)
+        assertTrue(target in 100..300)
+        assertTrue("multiple parallel chunks", calls >= 5)
+        assertEquals(1, bursts.size)
+        assertEquals(target, bursts.single().size)
+        assertTrue(bursts.single().map { it.text }.toSet().size == target)
+        job.cancelAndJoin()
+    }
+
+    @Test fun batchReducerKeepsLargeBurstAndRejectsStrangers() {
+        val state = AppState(activeLive = live)
+        val replies = (0 until 300).map { Action.AudienceReply("now", if (it % 2 == 0) "one" else "two", "msg $it") }
+        val updated = StateReducer.reduce(state, Action.AudienceReplies(replies + Action.AudienceReply("now", "stranger", "no")), 5, "batch")
+        assertEquals(300, updated.activeLive!!.chat.size)
+        assertEquals(300L, updated.activeLive!!.totalComments)
+        assertTrue(updated.activeLive!!.chat.map { it.id }.toSet().size == 300)
+    }
+
     @Test fun visionCommentsOnlyWhileQuiet() = runTest {
         val calls = mutableListOf<Pair<String, String>>()
         val replies = mutableListOf<Action.AudienceReply>()
@@ -110,7 +153,7 @@ class LiveAiTest {
                     calls.add(words to scene)
                     List(styles.size) { "comment ${calls.size}-$it" }
                 },
-                post = replies::add,
+                post = { replies.addAll(it) },
                 visionModel = "vision",
                 capture = { byteArrayOf(1) },
                 observe = { "A dog walks behind the host" },

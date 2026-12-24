@@ -4,7 +4,7 @@ An offline creator simulator for Android. Post a photo from your phone, watch a 
 
 **Already using GitHub v1.1?** Keep it installed. Version 1.4 and newer use a different signing key and cannot update v1.1 in place. Uninstalling erases local data.
 
-[**Download InstaGRUM v1.5.0 APK**](https://github.com/zyrexdz/InstaGRUM/releases/download/v1.5.0/instagrum.apk) · [Release notes](https://github.com/zyrexdz/InstaGRUM/releases) · [Build from source](#build-from-source)
+[**Download InstaGRUM v1.6.0 APK**](https://github.com/zyrexdz/InstaGRUM/releases/download/v1.6.0/instagrum.apk) · [Release notes](https://github.com/zyrexdz/InstaGRUM/releases) · [Build from source](#build-from-source)
 
 [![InstaGRUM 1.2: a photographer’s profile grid, a Live session with chat and floating hearts, and the For you feed](docs/v1.2/creator.png)](docs/v1.2/creator.png)
 
@@ -34,6 +34,8 @@ During Live, tap the sparkle icon or **Live options → AI audience**. Choose Cl
 
 While AI is on, normal template-generated viewer chat is disabled and old non-host comments are cleared on activation: only AI replies appear. Comments react to specific words from what you say, use distinct casual viewer voices, avoid repeating recent lines and are paced like live chat. If you are quiet and no vision model is configured, no viewer comments are generated.
 
+**Busy-room bursts:** each spoken phrase scales with the room. A 40,000-viewer Live generates about 222 comments from one phrase (capped at 300). Generation is split into parallel batches of up to 50 lines and delivered as one burst so it does not crawl. Silent vision bursts are capped at 80. Slower reasoning models and very large bursts use more tokens.
+
 **Vision model (optional):** enter a vision-capable model ID from the same provider in **Vision model (optional)**. It uses the same endpoint and API key as the main model. After about 12 seconds of silence with viewers present and the camera on, the app captures a downscaled camera frame, sends it to the vision model for a short scene description, and gives that description to the main model so viewers can comment on what they see. While you remain quiet it checks again about every 30 seconds (18 seconds with Save tokens off) and only generates new comments when the description changes. Vision errors are shown without stopping voice comments. A Live cover image or camera off has no vision capture.
 
 Android uses its system English (US) speech service, on device where available; otherwise that service may process audio online. Short transcript excerpts and optional camera frames go to your chosen provider, which may charge you. Transcripts and frames are not saved separately, but generated comments may repeat speech and are stored in local chat and backups. Only fictional viewers respond. Speech is processed by phrase, not word-by-word, and accuracy and latency depend on the device and service.
@@ -58,7 +60,7 @@ Open **Settings → Battery and background activity** to choose how profiles gro
 
 ## Install or update
 
-InstaGRUM runs on Android 8.0 or later. The v1.5.0 APK has the same package name and signing certificate as GitHub v1.2 through v1.4.2. Open it over an existing v1.2 or newer installation and choose **Update**.
+InstaGRUM runs on Android 8.0 or later. The v1.6.0 APK has the same package name and signing certificate as GitHub v1.2 through v1.5.0. Open it over an existing v1.2 or newer installation and choose **Update**.
 
 **Keep your installed copy.** Android requires a matching app ID and signing certificate for an in-place update. A locally built APK may use a different key. If Android rejects an update, do not uninstall or clear storage. Back up your accounts and keep independent copies of your original photos and videos.
 
@@ -75,7 +77,7 @@ Clone the repository and run these commands from the project root:
 ./gradlew assembleRelease
 ```
 
-The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Without a configured release keystore, even `assembleRelease` uses debug signing. The v1.5.0 APK is a minified release build using this checkout’s debug signing certificate. It does not match the [v1.1 APK](https://github.com/zyrexdz/InstaGRUM/releases/tag/v1.1).
+The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Without a configured release keystore, even `assembleRelease` uses debug signing. The v1.6.0 APK is a minified release build using this checkout’s debug signing certificate. It does not match the [v1.1 APK](https://github.com/zyrexdz/InstaGRUM/releases/tag/v1.1).
 
 The app uses Kotlin, Jetpack Compose, CameraX and Media3. The screenshot tests exercise the UI with sample media and write native captures to `app/build/studio/`.
 

@@ -11,6 +11,14 @@ private val voices = listOf(
     "hype but specific", "deadpan", "chill regular", "asks quick questions", "makes short jokes",
 )
 
+private const val CHUNK_SIZE = 50
+
+internal fun targetCommentCount(viewers: Int): Int = when {
+    viewers <= 0 -> 0
+    viewers < 300 -> (2 + viewers / 100).coerceIn(2, 4)
+    else -> (viewers / 180).coerceIn(6, 300)
+}
+
 internal suspend fun audienceLoop(
     speech: Flow<String>,
     room: () -> LiveSession,
@@ -18,14 +26,14 @@ internal suspend fun audienceLoop(
     now: () -> Long,
     interval: Long,
     generate: suspend (speech: String, scene: String, previous: String, styles: List<String>) -> List<String>,
-    post: (Action.AudienceReply) -> Unit,
+    post: (List<Action.AudienceReply>) -> Unit,
     visionModel: String = "",
     capture: suspend () -> ByteArray? = { null },
     observe: suspend (ByteArray) -> String = { "" },
     canCapture: () -> Boolean = { false },
     onVisionError: (Throwable) -> Unit = {},
 ): Unit = coroutineScope {
-    // Collect while a request runs, but keep only one bounded batch, never a backlog.
+    // Collect while requests run, but keep only one bounded batch, never a backlog.
     val batch = SpeechBatch()
     val ready = Channel<Unit>(Channel.CONFLATED)
     val startedAt = now()
@@ -94,31 +102,53 @@ internal suspend fun audienceLoop(
             } else ""
             if (words.isBlank() && sceneCue.isBlank()) continue
             val live = room()
-            val viewers = live.audience.take(live.viewers.coerceAtLeast(0)).filterNot { it.person.id in muted() }
+            val eligible = live.audience.take(live.viewers.coerceAtLeast(0)).filterNot { it.person.id in muted() }
                 .shuffled().sortedBy { (if (it.person.id in recentViewers) 2 else 0) + (if (it.talkative) 0 else 1) }
-                .take(Random.nextInt(2, 5))
-            if (viewers.isEmpty()) continue
-            val styles = viewers.map { voices[it.person.id.hashCode().mod(voices.size)] }
+            if (eligible.isEmpty()) continue
+            val requested = targetCommentCount(live.viewers)
+            val target = if (words.isBlank()) requested.coerceAtMost(80) else requested
+            val selected = if (target <= eligible.size || live.viewers < 300) eligible.take(target)
+            else List(target) { index -> eligible[index % eligible.size] }
             nextAt = now() + interval
-            val lines = generate(words, if (words.isBlank()) sceneCue else scene, previous, styles)
+            val currentScene = if (words.isBlank()) sceneCue else scene
+            // Generate up to 50 lines per request in parallel so one phrase can fill a busy chat quickly.
+            val chunks = selected.chunked(CHUNK_SIZE)
+            val results = coroutineScope {
+                chunks.map { chunk ->
+                    async {
+                        val styles = chunk.map { voices[it.person.id.hashCode().mod(voices.size)] }
+                        generate(words, currentScene, previous, styles)
+                    }
+                }.awaitAll()
+            }
+            val lines = results.flatMapIndexed { index, chunkLines ->
+                chunks[index].zip(chunkLines).map { (viewer, line) -> viewer.person.id to line }
+            }
             require(lines.isNotEmpty())
             val cue = if (words.isNotBlank()) words else sceneCue
+            val posted = ArrayList<Action.AudienceReply>()
+            val seenBatch = HashSet<String>()
+            val recentChat = room().chat.takeLast(300).map { it.text.lowercase() }
+            for ((viewerId, raw) in lines) {
+                val line = raw.trim()
+                val key = line.lowercase()
+                if (viewerId in muted() || line.isBlank() || !seenBatch.add(key) || key in recentChat ||
+                    recentLines.any { it.equals(line, true) }) continue
+                posted.add(Action.AudienceReply(live.id, viewerId, line))
+                recentLines.addLast(line)
+                while (recentLines.size > 40) recentLines.removeFirst()
+            }
+            if (posted.isNotEmpty()) {
+                post(posted)
+                recentViewers = posted.map { it.viewerId }.distinct().takeLast(24)
+            }
             previous = buildString {
                 append("Last cue: ").append(cue.take(120))
-                if (recentLines.isNotEmpty()) {
+                val avoid = posted.map { it.text }.takeLast(12)
+                if (avoid.isNotEmpty()) {
                     append(" | Earlier comments not to repeat: ")
-                    append(recentLines.takeLast(6).joinToString(" / ").take(300))
+                    append(avoid.joinToString(" / ").take(360))
                 }
-            }
-            for ((viewer, line) in viewers.zip(lines)) {
-                delay(Random.nextLong(380, 1350))
-                val id = viewer.person.id
-                if (id in muted() || room().chat.takeLast(25).any { it.text.equals(line, true) } ||
-                    recentLines.any { it.equals(line, true) }) continue
-                post(Action.AudienceReply(live.id, id, line))
-                recentViewers = (recentViewers + id).takeLast(8)
-                recentLines.addLast(line)
-                while (recentLines.size > 12) recentLines.removeFirst()
             }
         }
     } finally {

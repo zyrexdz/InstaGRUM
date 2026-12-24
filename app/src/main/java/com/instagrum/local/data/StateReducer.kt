@@ -7,6 +7,19 @@ import com.instagrum.local.simulation.GrowthPresets
 object StateReducer {
     private const val LIMIT = 9_000_000_000_000L
     private fun Long.stat() = coerceIn(0, LIMIT)
+    private fun AppState.addAudienceReplies(replies: List<Action.AudienceReply>, now: Long, id: String): AppState {
+        val live = activeLive ?: return this
+        if (live.endedAt != null || settings.paused || settings.frozen || live.viewers <= 0) return this
+        val viewers = live.audience.take(live.viewers.coerceAtLeast(0)).associate { it.person.id to it.person }
+        val accepted = replies.filter { it.liveId == live.id && it.text.isNotBlank() && it.viewerId in viewers }
+        if (accepted.isEmpty()) return this
+        val comments = accepted.mapIndexed { index, reply ->
+            Comment(if (index == 0) id else "$id-$index", viewers.getValue(reply.viewerId),
+                reply.text.trim().take(120), now)
+        }
+        return copy(activeLive = live.copy(chat = (live.chat + comments).takeLast(500),
+            totalComments = (live.totalComments + comments.size.toLong()).stat(), lastReactionAt = now))
+    }
     fun reduce(s: AppState, action: Action, now: Long, id: String): AppState {
         fun posts(transform: (Post) -> Post) = s.copy(posts = s.posts.map(transform))
         fun ownComment(text: String, parent: String? = null) = Comment(
@@ -352,15 +365,8 @@ object StateReducer {
                 it.copy(hypeUntil = 0.0)
             })
 
-            is Action.AudienceReply -> {
-                val live = s.activeLive ?: return s
-                if (live.id != action.liveId || live.endedAt != null || s.settings.paused || s.settings.frozen ||
-                    action.text.isBlank() || live.viewers <= 0) return s
-                val viewer = live.audience.take(live.viewers).find { it.person.id == action.viewerId } ?: return s
-                val comment = Comment(id, viewer.person, action.text.trim().take(120), now)
-                s.copy(activeLive = live.copy(chat = (live.chat + comment).takeLast(80),
-                    totalComments = (live.totalComments + 1).stat(), lastReactionAt = now))
-            }
+            is Action.AudienceReply -> s.addAudienceReplies(listOf(action), now, id)
+            is Action.AudienceReplies -> s.addAudienceReplies(action.replies, now, id)
 
             is Action.LiveAiMode -> s.copy(activeLive = s.activeLive?.let { live ->
                 val enabling = action.enabled && !live.aiAudience
@@ -373,7 +379,7 @@ object StateReducer {
 
             is Action.LiveComment -> if (action.text.isBlank()) s else s.copy(activeLive = s.activeLive?.let {
                 it.copy(
-                    chat = (it.chat + ownComment(action.text)).takeLast(80),
+                    chat = (it.chat + ownComment(action.text)).takeLast(500),
                     totalComments = (it.totalComments + 1).stat()
                 )
             })

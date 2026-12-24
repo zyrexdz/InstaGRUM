@@ -157,7 +157,7 @@ internal fun Listen(
                         generate = { words, scene, previous, styles ->
                             config.react(words, previous, styles, scene)
                         },
-                        post = { if (ai.active === config) send(it) },
+                        post = { batch -> if (ai.active === config && batch.isNotEmpty()) send(Action.AudienceReplies(batch)) },
                         visionModel = config.visionModel,
                         capture = { ai.captureFrame() },
                         observe = config::observe,
