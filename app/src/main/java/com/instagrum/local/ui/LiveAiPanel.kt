@@ -55,15 +55,7 @@ internal fun Listen(ai: AiControls, live: LiveSession, silenced: Set<String>, di
             throw e
         } catch (e: Exception) {
             ai.active = null
-            ai.error = when (e) {
-                is SpeechFailure -> e.reason
-                is ProviderError -> when (e.status) {
-                    401, 403 -> "Check the API key and model access."
-                    429 -> "Provider limit reached. Check your quota before retrying."
-                    else -> "Provider error "+ e.status + ". Check the endpoint and model."
-                }
-                else -> "Check your network, speech service and API format."
-            }
+            ai.error = e.userMessage(config.host)
         }
     }
 }

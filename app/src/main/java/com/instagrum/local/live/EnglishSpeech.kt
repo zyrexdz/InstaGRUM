@@ -2,7 +2,6 @@ package com.instagrum.local.live
 
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -16,11 +15,12 @@ internal class SpeechFailure(val reason: String) : Exception()
 
 // Android requires all recognizer operations (including cleanup) on the main thread.
 internal fun englishSpeech(context: Context) = callbackFlow {
-    val onDevice = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-    val recognizer = when {
-        Build.VERSION.SDK_INT >= 31 && onDevice -> SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-        SpeechRecognizer.isRecognitionAvailable(context) -> SpeechRecognizer.createSpeechRecognizer(context)
-        else -> throw SpeechFailure("Install an English speech recognition service first.")
+    if (!SpeechRecognizer.isRecognitionAvailable(context))
+        throw SpeechFailure("No Android speech recognition service is available. Install or enable one (Google, Samsung, etc.).")
+    val recognizer = try {
+        SpeechRecognizer.createSpeechRecognizer(context)
+    } catch (e: RuntimeException) {
+        throw SpeechFailure("Speech service couldn't start: " + (e.message ?: e.javaClass.simpleName))
     }
     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -36,7 +36,11 @@ internal fun englishSpeech(context: Context) = callbackFlow {
         restart = launch {
             delay(wait)
             partial = ""
-            recognizer.startListening(intent)
+            try {
+                recognizer.startListening(intent)
+            } catch (e: RuntimeException) {
+                close(SpeechFailure("Speech service couldn't listen: " + (e.message ?: e.javaClass.simpleName)))
+            }
         }
     }
     fun Bundle?.best() = this?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
@@ -56,10 +60,18 @@ internal fun englishSpeech(context: Context) = callbackFlow {
                     listen(450)
                 }
                 SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
-                    close(SpeechFailure("Download the English (US) speech pack on your device."))
+                    close(SpeechFailure("English (US) recognition is not available in your speech service."))
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> close(SpeechFailure("Allow microphone access to listen."))
+                SpeechRecognizer.ERROR_AUDIO -> close(SpeechFailure("Microphone audio error. Check that another app isn't using the mic."))
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+                SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> {
+                    if (++failures <= 3) listen(1200L * failures)
+                    else close(SpeechFailure("Speech service error ($error). Check microphone, network and English recognition."))
+                }
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> listen(900)
                 else -> if (++failures <= 2) listen(1000L * failures)
-                    else close(SpeechFailure("Speech recognition stopped. Check your mic and English service."))
+                    else close(SpeechFailure("Speech recognition stopped (error $error)."))
             }
         }
         override fun onReadyForSpeech(params: Bundle?) = Unit

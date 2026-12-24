@@ -2,9 +2,9 @@
 
 An offline creator simulator for Android. Post a photo from your phone, watch a fictional audience react, then go Live and see who comes back. No login is required. The live simulator works offline. The only online features are optional: the AI audience you enable manually during a Live, and the device speech service when it is not on-device.
 
-**Already using GitHub v1.1?** Keep it installed. Version 1.4 uses a different signing key and cannot update v1.1 in place. Uninstalling erases local data.
+**Already using GitHub v1.1?** Keep it installed. Version 1.4 and newer use a different signing key and cannot update v1.1 in place. Uninstalling erases local data.
 
-[**Download InstaGRUM v1.4 APK**](https://github.com/zyrexdz/InstaGRUM/releases/download/v1.4/instagrum.apk) · [Release notes](https://github.com/zyrexdz/InstaGRUM/releases) · [Build from source](#build-from-source)
+[**Download InstaGRUM v1.4.1 APK**](https://github.com/zyrexdz/InstaGRUM/releases/download/v1.4.1/instagrum.apk) · [Release notes](https://github.com/zyrexdz/InstaGRUM/releases) · [Build from source](#build-from-source)
 
 [![InstaGRUM 1.2: a photographer’s profile grid, a Live session with chat and floating hearts, and the For you feed](docs/v1.2/creator.png)](docs/v1.2/creator.png)
 
@@ -32,7 +32,7 @@ The app includes the AI audience. It stays off until you turn it on during a Liv
 
 During Live, tap the sparkle icon or **Live options → AI audience**. Choose Claude, OpenAI or a trusted custom HTTPS endpoint implementing OpenAI Chat Completions (full URL, model, optional bearer key). Enter credentials in the app, then tap **Turn on AI**. Tap the status or sparkle to turn it off. Muting, leaving the foreground or pausing simulation suspends listening. Keys are in memory only; leaving Live clears setup.
 
-Android recognizes English (US) on device where supported; install the English speech pack. Otherwise the system service may process audio online. Short transcript excerpts go to your chosen provider, which may charge you. Transcripts are not saved separately, but generated comments may repeat speech and are stored in local chat and backups. Only fictional viewers respond. Speech is processed by phrase, not word-by-word, and accuracy and latency depend on the device and service.
+Android uses its system English (US) speech service, on device where available; otherwise that service may process audio online. If a request fails, the app now shows the actual provider or speech-service error so you can correct the setting. Short transcript excerpts go to your chosen provider, which may charge you. Transcripts are not saved separately, but generated comments may repeat speech and are stored in local chat and backups. Only fictional viewers respond. Speech is processed by phrase, not word-by-word, and accuracy and latency depend on the device and service.
 
 Save tokens groups multiple reactions into one request at least 15 seconds apart (6 seconds with saving off) during continuous use. The app does not request reactions during silence or without eligible viewers. Switching off cannot undo a request already sent.
 
@@ -54,7 +54,7 @@ Open **Settings → Battery and background activity** to choose how profiles gro
 
 ## Install or update
 
-InstaGRUM runs on Android 8.0 or later. The v1.4 APK has the same package name and signing certificate as GitHub v1.2 and v1.3. Open it over an existing v1.2 or v1.3 installation and choose **Update**.
+InstaGRUM runs on Android 8.0 or later. The v1.4.1 APK has the same package name and signing certificate as GitHub v1.2, v1.3 and v1.4. Open it over an existing v1.2 or newer installation and choose **Update**.
 
 **Keep your installed copy.** Android requires a matching app ID and signing certificate for an in-place update. A locally built APK may use a different key. If Android rejects an update, do not uninstall or clear storage. Back up your accounts and keep independent copies of your original photos and videos.
 
@@ -71,7 +71,7 @@ Clone the repository and run these commands from the project root:
 ./gradlew assembleRelease
 ```
 
-The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Without a configured release keystore, even `assembleRelease` uses debug signing. The v1.4 APK is a minified release build using this checkout’s debug signing certificate. It does not match the [v1.1 APK](https://github.com/zyrexdz/InstaGRUM/releases/tag/v1.1).
+The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Without a configured release keystore, even `assembleRelease` uses debug signing. The v1.4.1 APK is a minified release build using this checkout’s debug signing certificate. It does not match the [v1.1 APK](https://github.com/zyrexdz/InstaGRUM/releases/tag/v1.1).
 
 The app uses Kotlin, Jetpack Compose, CameraX and Media3. The screenshot tests exercise the UI with sample media and write native captures to `app/build/studio/`.
 

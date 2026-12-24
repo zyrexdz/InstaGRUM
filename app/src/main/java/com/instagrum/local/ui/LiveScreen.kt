@@ -121,7 +121,7 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
             HostBar(profile, live.viewers, open)
             if (ai.active != null || ai.error.isNotBlank()) {
                 val status = when {
-                    ai.error.isNotBlank() -> "AI off · " + ai.error
+                    ai.error.isNotBlank() -> "AI off · " + ai.error.lines().first().take(95)
                     muted || paused || !ai.listening -> "AI paused"
                     live.viewers == 0 -> "AI listening · Waiting for viewers"
                     else -> "AI listening · English"
