@@ -8,6 +8,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import com.instagrum.local.notifications.GrowthMode
+import com.instagrum.local.notifications.GrowthPower
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -99,12 +103,7 @@ fun SettingsScreen(state: AppState, onAction: (Action) -> Unit, backup: BackupAc
                     "Activity while I'm away",
                     state.settings.backgroundActivity
                 ) { onAction(Action.SaveSettings(state.settings.copy(backgroundActivity = it))) }
-                ContinuousGrowthControls(state)
-                Text(
-                    "Periodic catch-up uses Android scheduling and may be delayed by battery settings. For second-by-second growth, keep the service above running.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                GrowthControls(state)
                 TextButton(onClick = { onAction(Action.Navigate("history")) }) { Text("Past livestreams") }
                 if (backup != null) BackupControls(state, backup)
                 Text(
@@ -143,62 +142,43 @@ fun SettingsScreen(state: AppState, onAction: (Action) -> Unit, backup: BackupAc
 }
 
 @Composable
-private fun ContinuousGrowthControls(state: AppState) {
+private fun GrowthControls(state: AppState) {
     val context = LocalContext.current
-    val preferences = remember { context.getSharedPreferences("growth_service", android.content.Context.MODE_PRIVATE) }
-    var running by remember { mutableStateOf(preferences.getBoolean("enabled", false)) }
-    val power = context.getSystemService(android.os.PowerManager::class.java)
-    var unrestricted by remember { mutableStateOf(power?.isIgnoringBatteryOptimizations(context.packageName) == true) }
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                unrestricted = power?.isIgnoringBatteryOptimizations(context.packageName) == true
+    val prefs = remember(context) { context.getSharedPreferences(GrowthPower.PREFS, android.content.Context.MODE_PRIVATE) }
+    var selected by remember { mutableStateOf(GrowthPower.mode(context)) }
+    var failed by remember { mutableStateOf(false) }
+    DisposableEffect(prefs) {
+        val observer = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            selected = GrowthPower.mode(context)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(observer)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(observer) }
+    }
+    HorizontalDivider(Modifier.padding(vertical = 12.dp))
+    Text("Battery and background activity", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    Text("Applies to all profiles. Each profile can turn off activity while away.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(Modifier.selectableGroup().padding(vertical = 8.dp)) {
+        GrowthMode.entries.forEach { mode ->
+            val (title, detail) = when (mode) {
+                GrowthMode.SAVER -> "Battery saver" to "Catch up when you reopen a profile. No background jobs."
+                GrowthMode.BALANCED -> "Balanced" to "Android checks periodically when battery and storage allow."
+                GrowthMode.REALTIME -> "Real-time" to "More frequent checks with a persistent notification. Uses more battery."
+            }
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).selectable(selected == mode, role = Role.RadioButton) {
+                failed = !GrowthPower.select(context, mode, state.settings.backgroundActivity || state.accounts.size > 1)
+                selected = GrowthPower.mode(context)
+            }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontWeight = FontWeight.SemiBold)
+                    Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                RadioButton(selected == mode, onClick = null, modifier = Modifier.padding(horizontal = 12.dp))
             }
         }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
     }
-    ToggleSetting("Keep growing while closed", running) { enabled ->
-        running = enabled
-        preferences.edit().putBoolean("enabled", enabled).apply()
-        if (enabled) LocalNotifications.startContinuous(context) else LocalNotifications.stopContinuous(context)
-        unrestricted = power?.isIgnoringBatteryOptimizations(context.packageName) == true
-    }
-    if (running && !unrestricted) Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.errorContainer
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Battery optimisation will stop this", fontWeight = FontWeight.SemiBold)
-            Text(
-                "Android may end the service within minutes. Allow unrestricted battery use to keep it running.",
-                style = MaterialTheme.typography.bodySmall
-            )
-            FilledTonalButton(onClick = { requestUnrestrictedBattery(context) }) {
-                Text("Allow unrestricted battery")
-            }
-        }
-    }
-    if (running) Text(
-        "A silent notification stays in your shade while this is on. Android requires it, and it is how the app is allowed to keep running.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-}
-
-private fun requestUnrestrictedBattery(context: android.content.Context) {
-    val targets = listOf(
-        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-            .setData(android.net.Uri.parse("package:${context.packageName}")),
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-            .setData(android.net.Uri.parse("package:${context.packageName}")),
-        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-    )
-    for (intent in targets) {
-        if (intent.resolveActivity(context.packageManager) == null) continue
-        if (runCatching { context.startActivity(intent) }.isSuccess) return
-    }
+    if (failed) Text("Android restricted background activity. Check your selection and try again.", color = MaterialTheme.colorScheme.error)
+    if (!state.settings.backgroundActivity) Text("Away activity is off for this profile.", style = MaterialTheme.typography.bodySmall)
 }
 
 class BackupActions(

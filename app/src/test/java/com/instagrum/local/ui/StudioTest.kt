@@ -190,6 +190,22 @@ class StudioTest {
         ui.onNodeWithTag("commentInput").assertIsDisplayed()
     }
 
+    @Test fun batteryModesAreExclusive() {
+        val app = ui.activity.applicationContext
+        if (runCatching { androidx.work.WorkManager.getInstance(app) }.isFailure) {
+            androidx.work.WorkManager.initialize(app, androidx.work.Configuration.Builder().build())
+        }
+        launch()
+        ui.onNodeWithContentDescription("Settings").performClick()
+        ui.onNodeWithTag("settingsList").performScrollToNode(hasText("Balanced"))
+        ui.onNodeWithText("Balanced").assertIsSelected()
+        ui.onNodeWithText("Battery saver").performScrollTo().performClick().assertIsSelected()
+        ui.onNodeWithText("Balanced").assertIsNotSelected()
+        ui.onNodeWithText("Real-time").performScrollTo().assertIsDisplayed()
+        capture("battery")
+        ui.onNodeWithText("Balanced").performClick().assertIsSelected()
+    }
+
     @Test fun contactSheet() {
         launch()
         ui.onNodeWithText(profile.username).assertIsDisplayed()

@@ -91,9 +91,11 @@ class LocalNotifications(private val context: Context) {
 
     fun scheduleBackground(enabled: Boolean) {
         val manager = WorkManager.getInstance(context)
-        if (enabled) manager.enqueueUniquePeriodicWork(
+        if (enabled && GrowthPower.mode(context) == GrowthMode.BALANCED) manager.enqueueUniquePeriodicWork(
             "private-activity", ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<ActivityWorker>(15, TimeUnit.MINUTES).build()
+            PeriodicWorkRequestBuilder<ActivityWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).setRequiresStorageNotLow(true).build())
+                .build()
         )
         else manager.cancelUniqueWork("private-activity")
     }
@@ -101,8 +103,12 @@ class LocalNotifications(private val context: Context) {
 
 class ActivityWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = try {
-        SimulatorRuntime.get(applicationContext).advanceBackground()
+        if (GrowthPower.mode(applicationContext) == GrowthMode.BALANCED && !GrowthPower.constrained(applicationContext)) {
+            SimulatorRuntime.get(applicationContext).advanceBackground()
+        }
         Result.success()
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
     } catch (_: Exception) {
         Result.retry()
     }

@@ -181,12 +181,17 @@ object SimulationEngine {
             if (it.kind == InteractionKind.LIKE) pendingLikes.add(it.postId to it.person.id)
             if (it.kind == InteractionKind.FOLLOW) pendingFollows.add(it.person.id)
         }
+        val waves = mutableMapOf<String, Double>()
+        for (event in viral) {
+            val id = event.postId ?: continue
+            waves[id] = maxOf(waves[id] ?: 0.0, viralMultiplier(event, elapsed))
+        }
         var community = s.community
         val posts = s.posts.map { post ->
             if (post.frozen || post.publishing?.profileOnly == true) return@map post
             val age = (elapsed - post.publishedAtSimulation).coerceAtLeast(0.0)
             val distributionRate = if (post.media.kind == MediaKind.REEL) g.reelViewsPerHour else g.postViewsPerHour
-            val wave = viral.filter { it.postId == post.id }.maxOfOrNull { viralMultiplier(it, elapsed) } ?: 1.0
+            val wave = waves[post.id] ?: 1.0
             val appeal = contentAppeal(post.id, post.viralPotential)
             val attention = contentAttention(age, post.media.kind == MediaKind.REEL)
             var votes = post.votes
@@ -347,11 +352,13 @@ object SimulationEngine {
         val due = pending.filter { it.due <= elapsed }
         pending = pending.filter { it.due > elapsed }.toMutableList()
         val changedLikers = mutableMapOf<Int, MutableSet<String>>()
+        // Only index large bursts. One-off interactions need no auxiliary map.
+        val byPost = if (due.size > 8 && posts.size > 32) posts.indices.associateBy { posts[it].id } else null
         for (item in due) {
-            val pIndex = posts.indexOfFirst { it.id == item.postId }
-            val tIndex = stories.indexOfFirst { it.id == item.storyId }
             when (item.kind) {
                 InteractionKind.LIKE, InteractionKind.COMMENT -> {
+                    val postId = item.postId ?: continue
+                    val pIndex = if (byPost == null) posts.indexOfFirst { it.id == postId } else byPost[postId] ?: continue
                     if (pIndex < 0 || posts[pIndex].frozen) continue
                     val p = posts[pIndex]
                     if (item.kind == InteractionKind.LIKE) {
@@ -406,6 +413,7 @@ object SimulationEngine {
                 }
 
                 InteractionKind.STORY_REPLY -> {
+                    val tIndex = stories.indexOfFirst { it.id == item.storyId }
                     if (tIndex < 0 || stories[tIndex].expiresAt <= now) continue
                     val story = stories[tIndex]
                     val message = listOf(

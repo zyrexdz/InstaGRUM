@@ -9,8 +9,6 @@ import com.instagrum.local.model.Action
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val MAX_BACKUP_BYTES = 32L * 1024 * 1024
@@ -22,12 +20,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch { runtime.load() }
-        viewModelScope.launch {
-            while (isActive) {
-                delay(500)
-                if (runtime.foreground) runtime.tick()
-            }
-        }
     }
 
     fun dispatch(action: Action, owner: String? = runtime.state.value?.activeAccountId) = runtime.enqueue(action, owner)

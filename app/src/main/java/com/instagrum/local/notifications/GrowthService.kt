@@ -45,7 +45,10 @@ class GrowthService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            getSharedPreferences("growth_service", MODE_PRIVATE).edit().putBoolean("enabled", false).apply()
+            GrowthPower.select(this, GrowthMode.SAVER, eligible = false)
+            stopSelf(); return START_NOT_STICKY
+        }
+        if (GrowthPower.mode(this) != GrowthMode.REALTIME) {
             stopSelf(); return START_NOT_STICKY
         }
         startForeground(ID, buildNotification())
@@ -54,15 +57,15 @@ class GrowthService : Service() {
             scope = created
             created.launch {
                 val runtime = SimulatorRuntime.get(applicationContext)
-                while (isActive) {
+                while (isActive && GrowthPower.mode(applicationContext) == GrowthMode.REALTIME) {
                     try {
-                        runtime.advanceWhileClosed()
+                        if (!runtime.foreground) runtime.advanceWhileClosed()
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
                         android.util.Log.w("InstaGRUM", "Background growth skipped", failure)
                     }
-                    delay(5_000)
+                    delay(GrowthPower.serviceMs(runtime.state.value, GrowthPower.constrained(applicationContext)))
                 }
             }
         }
@@ -98,7 +101,7 @@ class GrowthService : Service() {
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("InstaGRUM is running")
-            .setContentText("Your accounts keep growing in the background.")
+            .setContentText("Real-time mode · Stop switches to Battery saver.")
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setOngoing(true)
             .setShowWhen(false)

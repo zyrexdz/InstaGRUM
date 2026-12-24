@@ -3,6 +3,10 @@ package com.instagrum.local.data
 import android.content.Context
 import com.instagrum.local.model.*
 import com.instagrum.local.notifications.LocalNotifications
+import com.instagrum.local.notifications.GrowthPower
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.instagrum.local.simulation.SimulationEngine
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -41,8 +45,11 @@ class SimulatorRuntime private constructor(context: Context) {
     private val mutableError = MutableStateFlow<String?>(null)
     val error = mutableError.asStateFlow()
 
-    @Volatile var foreground = false
-        private set
+    private val visible = MutableStateFlow(false)
+    val foreground: Boolean get() = visible.value
+    private var lastInactivePass: Long? = null
+    private var lastServicePass: Long? = null
+    private var notificationJob: Job? = null
     @Volatile private var wantsForeground = false
     private var lastForegroundTick = 0L
     private var generation = 0L
@@ -52,6 +59,18 @@ class SimulatorRuntime private constructor(context: Context) {
     private var dirty = false
 
     init {
+        // A single ticker for the process. A null interval parks it until lifecycle or settings change.
+        scope.launch {
+            combine(visible, state, error) { active, current, failure ->
+                if (active && failure == null) GrowthPower.tickMs(current, false) else null
+            }.distinctUntilChanged().collectLatest { interval ->
+                if (interval != null) while (isActive) {
+                    val wait = if (GrowthPower.constrained(appContext)) GrowthPower.tickMs(state.value, true) else interval
+                    delay(wait ?: break)
+                    tick()
+                }
+            }
+        }
         scope.launch {
             for (pending in actions) {
                 if (pending == null) flush() else dispatch(pending.action, pending.owner)
@@ -67,7 +86,7 @@ class SimulatorRuntime private constructor(context: Context) {
 
     private fun schedule(state: AppState) {
         try {
-            notifications.scheduleBackground(state.profileCreated && state.settings.backgroundActivity)
+            notifications.scheduleBackground((state.profileCreated && state.settings.backgroundActivity) || state.accounts.size > 1)
         } catch (failure: Exception) {
             android.util.Log.w("InstaGRUM", "Background scheduling unavailable", failure)
         }
@@ -95,6 +114,8 @@ class SimulatorRuntime private constructor(context: Context) {
     // can never overwrite a restored profile, or recreate a deleted account.
     private fun select(state: AppState) {
         generation++
+        notificationJob?.cancel()
+        notificationJob = null
         checkpoint?.job?.cancel()
         checkpoint = null
         cleanup = false
@@ -150,6 +171,7 @@ class SimulatorRuntime private constructor(context: Context) {
                     SimulationEngine.step(before, 1.0, now)
                 } else StateReducer.reduce(before, action, now, if (transient) "" else UUID.randomUUID().toString())
                 if (action is Action.SaveSettings || action is Action.ChooseGrowth || action is Action.CompleteProfile) {
+                    lastForegroundTick = now
                     after = after.copy(lastSimulationAt = now)
                 }
                 if (action is Action.CompleteProfile || action is Action.EditProfile) after = after.copy(
@@ -165,6 +187,10 @@ class SimulatorRuntime private constructor(context: Context) {
                 if (action is Action.GridPosition || action is Action.StoryProgress || action is Action.OpenPost) {
                     mutableState.value = after
                 } else changed(after, if (transient) 600L else 100L)
+                if (!after.settings.notificationsEnabled) {
+                    notificationJob?.cancel()
+                    notificationJob = null
+                }
                 if (before.settings.backgroundActivity != after.settings.backgroundActivity || action is Action.CompleteProfile) {
                     schedule(after)
                 }
@@ -182,17 +208,28 @@ class SimulatorRuntime private constructor(context: Context) {
                 val before = state.value ?: return@withLock
                 if (!foreground || error.value != null) return@withLock
                 val now = System.currentTimeMillis()
-                val seconds = ((now - lastForegroundTick) / 1000.0).coerceIn(0.0, 2.0)
+                val seconds = ((now - lastForegroundTick) / 1000.0).coerceIn(0.0, 5.0)
                 lastForegroundTick = now
                 if (!before.profileCreated || before.settings.paused || before.settings.frozen) return@withLock
                 val next = SimulationEngine.step(before, seconds, now).copy(lastSimulationAt = now)
-                changed(next, 10_000)
-                if (next.activity !== before.activity) notifyActivity(before, next)
+                changed(next, if (next.activeLive != null) 10_000 else 60_000)
+                if (next.activity !== before.activity) queueNotifications(before)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             mutableError.value = failure.message ?: "Simulation paused."
+        }
+    }
+
+    private fun queueNotifications(before: AppState) {
+        if (!before.settings.notificationsEnabled || notificationJob?.isActive == true) return
+        notificationJob = scope.launch {
+            delay(15_000)
+            mutex.withLock {
+                val current = state.value ?: return@withLock
+                if (current.activeAccountId == before.activeAccountId) notifyActivity(before, current)
+            }
         }
     }
 
@@ -207,14 +244,18 @@ class SimulatorRuntime private constructor(context: Context) {
         }
     }
 
-    suspend fun advanceWhileClosed() = advanceBackground()
+    suspend fun advanceWhileClosed() = advance(includeInactive = true, service = true)
 
     suspend fun advanceBackground() = advance(includeInactive = true)
 
-    private suspend fun advance(includeInactive: Boolean) = withContext(Dispatchers.Default) {
+    private suspend fun advance(includeInactive: Boolean, service: Boolean = false) = withContext(Dispatchers.Default) {
         background.withLock {
             load()
             val target = System.currentTimeMillis()
+            if (service) {
+                val interval = GrowthPower.serviceMs(state.value, GrowthPower.constrained(appContext))
+                if (lastServicePass?.let { target - it in 0 until interval } == true) return@withLock
+            }
             val epoch = mutex.withLock { generation }
             val initial = state.value ?: return@withLock
             if (error.value != null) return@withLock
@@ -237,6 +278,9 @@ class SimulatorRuntime private constructor(context: Context) {
                 if (current.activity !== initial.activity) notifyActivity(initial, current)
             }
             if (!includeInactive) return@withLock
+            if (service) lastServicePass = target
+            // Switched profiles catch up on selection. Don't open every dormant JSON file each minute.
+            if (lastInactivePass?.let { target - it in 0 until 900_000L } == true) return@withLock
             for (id in repository.ids()) {
                 if (id == initial.activeAccountId) continue
                 val snapshot = writer.withLock { repository.read(id) } ?: continue
@@ -252,6 +296,7 @@ class SimulatorRuntime private constructor(context: Context) {
                     writer.withLock { repository.save(next) }
                 }
             }
+            lastInactivePass = target
         }
     }
 
@@ -268,18 +313,18 @@ class SimulatorRuntime private constructor(context: Context) {
     fun setForeground(active: Boolean) {
         wantsForeground = active
         if (!active) {
-            foreground = false
+            visible.value = false
             scope.launch(start = CoroutineStart.UNDISPATCHED) { actions.send(null) }
         } else resume()
     }
 
     private fun resume() {
-        foreground = false
+        visible.value = false
         scope.launch {
             advanceSafely()
             mutex.withLock {
                 lastForegroundTick = System.currentTimeMillis()
-                foreground = wantsForeground
+                visible.value = wantsForeground
             }
         }
     }
