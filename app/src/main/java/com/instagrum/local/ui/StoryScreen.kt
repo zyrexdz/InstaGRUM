@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -307,7 +306,7 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
                             editingReply = false
                         }
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, "Send story reply", tint = Color.White)
+                        Icon(PlaneOutline, "Send story reply", tint = Color.White)
                     }
                 }
             } else {
@@ -353,7 +352,7 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StoryActionItem(label = "Send", icon = {
-                        Icon(Icons.AutoMirrored.Filled.Send, null, tint = Color.White)
+                        Icon(PlaneOutline, null, tint = Color.White)
                     }, onClick = { sharing = true })
                     StoryActionItem(
                         label = "More",

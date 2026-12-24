@@ -17,7 +17,6 @@ import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,6 +30,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -147,20 +147,20 @@ private fun PostItem(state: AppState, post: Post, active: Boolean, onAction: (Ac
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CountAction(
-                    if (post.liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    if (post.liked) Icons.Default.Favorite else HeartOutline,
                     "Like post",
                     post.likes,
                     if (post.liked) HeartColor else LocalContentColor.current,
                     like
                 )
-                Spacer(Modifier.width(18.dp))
+                Spacer(Modifier.width(6.dp))
                 CountAction(
-                    Icons.Default.ChatBubbleOutline,
+                    CommentOutline,
                     "Open comments",
                     post.commentCount,
                     LocalContentColor.current
                 ) { comments = true }
-                IconButton(onClick = { sharing = true }) { Icon(Icons.AutoMirrored.Filled.Send, "Send post", Modifier.graphicsLayer { rotationZ = -30f }) }
+                IconButton(onClick = { sharing = true }) { Icon(PlaneOutline, "Send post", Modifier.size(25.dp)) }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -169,7 +169,7 @@ private fun PostItem(state: AppState, post: Post, active: Boolean, onAction: (Ac
                     AnimatedContent(post.saved, transitionSpec = {
                         slideInVertically(Motion.pop()) { -it } togetherWith fadeOut(Motion.quick())
                     }, label = "bookmark") { saved ->
-                        Icon(if (saved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, "Save post",
+                        Icon(if (saved) Icons.Default.Bookmark else SaveOutline, "Save post",
                             tint = LocalContentColor.current)
                     }
                 }
@@ -183,7 +183,10 @@ private fun PostItem(state: AppState, post: Post, active: Boolean, onAction: (Ac
                 Text("View insights", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             }
             if (post.likes > 0) LikedByRow(post)
-            if (post.caption.isNotBlank()) Text("${state.profile.username}  ${post.caption}")
+            if (post.caption.isNotBlank()) Text(buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(state.profile.username) }
+                append("  "); append(post.caption)
+            }, style = MaterialTheme.typography.bodyMedium)
             Text(
                 formatDate(post.createdAt),
                 style = MaterialTheme.typography.bodySmall,
@@ -349,7 +352,7 @@ fun CommentsSheet(state: AppState, post: Post, onAction: (Action) -> Unit, onDis
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
-                                    if (comment.liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    if (comment.liked) Icons.Default.Favorite else HeartOutline,
                                     "Like comment",
                                     Modifier.size(17.dp),
                                     tint = if (comment.liked) HeartColor else LocalContentColor.current
@@ -391,6 +394,7 @@ fun CommentsSheet(state: AppState, post: Post, onAction: (Action) -> Unit, onDis
                     input,
                     { input = it.take(2000) },
                     Modifier.weight(1f).testTag("commentInput"),
+                    shape = CircleShape,
                     placeholder = { Text("Add a comment…") },
                     maxLines = 3
                 )
@@ -403,7 +407,7 @@ fun CommentsSheet(state: AppState, post: Post, onAction: (Action) -> Unit, onDis
                         input = ""
                         replyId = null
                     }
-                    }) { Icon(Icons.AutoMirrored.Filled.Send, "Post comment") }
+                    }) { Icon(PlaneOutline, "Post comment") }
             }
         }
     }
@@ -427,7 +431,7 @@ private fun PostControls(post: Post, onAction: (Action) -> Unit, onDismiss: () -
                 headlineContent = { Text(if (post.saved) "Remove from saved" else "Save post") },
                 leadingContent = {
                     Icon(
-                        if (post.saved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                        if (post.saved) Icons.Default.Bookmark else SaveOutline,
                         null
                     )
                 },

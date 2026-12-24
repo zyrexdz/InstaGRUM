@@ -22,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -264,7 +263,7 @@ private fun Composer(hype: Boolean, open: (Panel) -> Unit, dispatch: (Action) ->
         Tool(if (hype) Icons.Default.Bolt else Icons.Outlined.Bolt, if (hype) "Stop hype" else "Hype the room", hype) {
             dispatch(if (hype) Action.LiveDehype else Action.LiveHype)
         }
-        Tool(Icons.Default.FavoriteBorder, "Like livestream") { dispatch(Action.LiveLike) }
+        Tool(HeartOutline, "Like livestream") { dispatch(Action.LiveLike) }
         Tool(PlaneOutline, "Share live title") { open(Panel.Share) }
     }
 }
@@ -380,40 +379,4 @@ private fun EndLive(cancel: () -> Unit, confirm: () -> Unit) {
                 shape = RoundedCornerShape(9.dp)) { Text("Cancel") }
         }
     }
-}
-
-// Draw these at the same optical weight, with round caps and 2dp breathing room.
-private fun outline(name: String, trace: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit) =
-    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
-        path(stroke = SolidColor(Color.White), strokeLineWidth = 1.65f, strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round, pathBuilder = trace)
-    }.build()
-
-private val PlaneOutline = outline("Plane") {
-    moveTo(2f, 3.5f); lineTo(22f, 3.5f); lineTo(14f, 21f); lineTo(10f, 12f); close()
-    moveTo(10f, 12f); lineTo(22f, 3.5f)
-}
-private val CameraOutline = outline("Video") {
-    moveTo(5f, 5f); horizontalLineTo(13f); quadTo(16f, 5f, 16f, 8f)
-    verticalLineTo(16f); quadTo(16f, 19f, 13f, 19f); horizontalLineTo(5f)
-    quadTo(2f, 19f, 2f, 16f); verticalLineTo(8f); quadTo(2f, 5f, 5f, 5f); close()
-    moveTo(16f, 10f); lineTo(22f, 6.5f); verticalLineTo(17.5f); lineTo(16f, 14f)
-}
-private val MicOutline = outline("Mic") {
-    moveTo(9f, 5f); curveTo(9f, 1f, 15f, 1f, 15f, 5f); verticalLineTo(12f)
-    curveTo(15f, 16f, 9f, 16f, 9f, 12f); close()
-    moveTo(5.5f, 11f); curveTo(5.5f, 21f, 18.5f, 21f, 18.5f, 11f)
-    moveTo(12f, 18.5f); verticalLineTo(22f); moveTo(9f, 22f); horizontalLineTo(15f)
-}
-private val FlipOutline = outline("Flip") {
-    moveTo(3f, 10f); curveTo(5f, 2f, 15f, 1f, 21f, 8f)
-    verticalLineTo(3f); moveTo(21f, 8f); horizontalLineTo(16f)
-    moveTo(21f, 14f); curveTo(19f, 22f, 9f, 23f, 3f, 16f)
-    verticalLineTo(21f); moveTo(3f, 16f); horizontalLineTo(8f)
-}
-private val PeopleOutline = outline("People") {
-    moveTo(11f, 8f); curveTo(11f, 3.5f, 4f, 3.5f, 4f, 8f); curveTo(4f, 12.5f, 11f, 12.5f, 11f, 8f)
-    moveTo(1.5f, 19.5f); curveTo(1.5f, 12f, 14f, 12f, 14f, 19.5f)
-    moveTo(15f, 5f); curveTo(20f, 5f, 20f, 11f, 15f, 11f)
-    moveTo(16f, 14f); quadTo(22f, 14f, 22f, 19.5f)
 }

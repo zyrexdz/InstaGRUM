@@ -74,7 +74,7 @@ fun InstaApp(state: AppState, onAction: (Action) -> Unit, backup: BackupActions?
                 "history" -> LiveHistory(state, onAction)
                 "archive" -> StoryArchive(state, onAction)
                 "reels", "explore" -> ReelsScreen(state, onAction)
-                "search" -> LocalSearch(state, onAction)
+                "search" -> LocalSearch(state, onAction, flight)
                 "notifications" -> NotificationsScreen(state, onAction)
                 else -> ProfileScreen(state, onAction, flight, milestone)
             }
@@ -83,49 +83,46 @@ fun InstaApp(state: AppState, onAction: (Action) -> Unit, backup: BackupActions?
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AccountSwitcher(state: AppState, onAction: (Action) -> Unit, dismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = dismiss,
-        title = { Text("Accounts") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                state.accounts.forEach { account ->
-                    Surface(
-                        onClick = {
-                            if (account.id != state.activeAccountId) onAction(Action.SwitchAccount(account.id))
-                            dismiss()
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (account.id == state.activeAccountId) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            AvatarFromProfile(
-                                Profile(
-                                    username = account.username,
-                                    displayName = account.displayName,
-                                    avatar = account.avatar,
-                                    avatarArtwork = account.avatarArtwork
-                                ),
-                                Modifier.size(40.dp)
-                            )
-                            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                Text(account.username.ifBlank { "New account" }, fontWeight = FontWeight.SemiBold)
-                                Text(account.displayName, style = MaterialTheme.typography.bodySmall)
-                            }
-                            if (account.id == state.activeAccountId) Icon(Icons.Default.CheckCircle, "Current account")
+    ModalBottomSheet(onDismissRequest = dismiss) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            Text("Accounts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.align(Alignment.CenterHorizontally))
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            state.accounts.forEach { account ->
+                Surface(
+                    onClick = {
+                        if (account.id != state.activeAccountId) onAction(Action.SwitchAccount(account.id))
+                        dismiss()
+                    },
+                    color = Color.Transparent
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AvatarFromProfile(
+                            Profile(
+                                username = account.username,
+                                displayName = account.displayName,
+                                avatar = account.avatar,
+                                avatarArtwork = account.avatarArtwork
+                            ),
+                            Modifier.size(40.dp)
+                        )
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text(account.username.ifBlank { "New account" }, fontWeight = FontWeight.SemiBold)
+                            Text(account.displayName, style = MaterialTheme.typography.bodySmall)
                         }
+                        if (account.id == state.activeAccountId) Icon(Icons.Default.CheckCircle, "Current account")
                     }
                 }
-                TextButton(onClick = { onAction(Action.CreateAccount); dismiss() }) {
-                    Icon(Icons.Default.AddCircleOutline, null)
-                    Text("  Add account")
-                }
             }
-        },
-        confirmButton = { TextButton(onClick = dismiss) { Text("Done") } }
-    )
+            TextButton(onClick = { onAction(Action.CreateAccount); dismiss() }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.AddCircleOutline, null)
+                Text("  Add account")
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+    }
 }
 
 @Composable
@@ -340,7 +337,7 @@ private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit, flight: F
                             listOf(
                                 Icons.Default.GridOn to "Posts",
                                 Icons.Default.PlayCircleOutline to "Reels",
-                                Icons.Default.BookmarkBorder to "Saved"
+                                SaveOutline to "Saved"
                             ).forEachIndexed { index, (icon, label) ->
                                 val active = currentTab == index
                                 Column(
@@ -374,7 +371,7 @@ private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit, flight: F
                 }
                 if (posts.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(if (currentTab == 2) Icons.Default.BookmarkBorder else Icons.Default.CropFree,
+                        Icon(if (currentTab == 2) SaveOutline else Icons.Default.CropFree,
                             null, Modifier.size(40.dp), tint = colors.primary)
                         Text(when (currentTab) {
                             2 -> "Nothing saved yet"
@@ -386,16 +383,7 @@ private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit, flight: F
                     }
                 }
                 items(posts, key = { it.id }) { post ->
-                    val frame = remember(post.id) { Tile() }
-                    DisposableEffect(post.id) {
-                        flight.tiles[post.id] = frame
-                        onDispose { flight.tiles.remove(post.id) }
-                    }
-                    Box(Modifier.animateItem().aspectRatio(.75f).testTag("grid-${post.id}")
-                        .onGloballyPositioned { frame.bounds = it.frame() }
-                        .clickable { onAction(Action.OpenPost(post.id)) }) {
-                        MediaContent(post.media, Modifier.fillMaxSize(), description = post.caption.ifBlank { "Open post" })
-                    }
+                    PostTile(post, flight, Modifier.animateItem(), onAction)
                 }
             }
         }
@@ -410,5 +398,19 @@ private fun ProfileScreen(state: AppState, onAction: (Action) -> Unit, flight: F
             if (label == "Following") state.people.filter { it.followed } else state.people.filter { it.followsYou },
             onAction
         ) { peopleSheet = null }
+    }
+}
+
+@Composable
+internal fun PostTile(post: Post, flight: Flight, modifier: Modifier, onAction: (Action) -> Unit) {
+    val frame = remember(post.id) { Tile() }
+    DisposableEffect(flight, post.id) {
+        flight.tiles[post.id] = frame
+        onDispose { flight.tiles.remove(post.id) }
+    }
+    Box(modifier.aspectRatio(.75f).testTag("grid-${post.id}")
+        .onGloballyPositioned { frame.bounds = it.frame() }
+        .clickable { onAction(Action.OpenPost(post.id)) }) {
+        MediaContent(post.media, Modifier.fillMaxSize(), description = post.caption.ifBlank { "Open post" })
     }
 }

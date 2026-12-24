@@ -38,11 +38,12 @@ fun OnboardingScreen(state: AppState, onAction: (Action) -> Unit) {
             Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text("InstaGRUM", style = MaterialTheme.typography.titleLarge)
-            Text("Make it yours.", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            Text("Create a profile for your offline audience.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("InstaGRUM", style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.align(Alignment.CenterHorizontally))
+            Text("Make it yours.", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Choose a username and profile photo.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Box(
-                Modifier.size(92.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
+                Modifier.size(92.dp).storyRing(true).padding(5.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
                     .align(Alignment.CenterHorizontally), contentAlignment = Alignment.Center
             ) {
                 if (photo.isBlank()) Icon(Icons.Default.AddAPhoto, null, Modifier.size(32.dp))
@@ -59,6 +60,7 @@ fun OnboardingScreen(state: AppState, onAction: (Action) -> Unit) {
                 username,
                 { username = it.trim().take(30) },
                 Modifier.fillMaxWidth().testTag("setupUsername"),
+                shape = RoundedCornerShape(12.dp),
                 label = { Text("Username") },
                 singleLine = true,
                 supportingText = { Text("2–30 letters, numbers, dots or underscores") })
@@ -66,6 +68,7 @@ fun OnboardingScreen(state: AppState, onAction: (Action) -> Unit) {
                 name,
                 { name = it.take(80) },
                 Modifier.fillMaxWidth().testTag("setupName"),
+                shape = RoundedCornerShape(12.dp),
                 label = { Text("Your name") },
                 singleLine = true
             )
@@ -73,6 +76,7 @@ fun OnboardingScreen(state: AppState, onAction: (Action) -> Unit) {
                 bio,
                 { bio = it.take(300) },
                 Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
                 label = { Text("Bio (optional)") },
                 maxLines = 4
             )

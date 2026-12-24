@@ -202,12 +202,12 @@ fun BottomNav(state: AppState, onAction: (Action) -> Unit) {
                     .clickable { onAction(Action.Navigate(tab = tab)) }, contentAlignment = Alignment.Center) {
                     when (tab) {
                         "notifications" -> {
-                            Icon(if (current) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            Icon(if (current) Icons.Default.Favorite else HeartOutline,
                                 "Activity", Modifier.size(26.dp))
                             if (newest != null) Box(Modifier.offset(y = 18.dp).size(6.dp)
                                 .background(HeartColor, CircleShape).semantics { contentDescription = "Unread activity" })
                         }
-                        "search" -> Icon(Icons.Default.Search, "Search", Modifier.size(28.dp))
+                        "search" -> Icon(SearchOutline, "Search", Modifier.size(28.dp))
                         "create" -> Box(Modifier.size(23.dp).border(2.dp, colors.onBackground, RoundedCornerShape(7.dp)),
                             contentAlignment = Alignment.Center) { Icon(Icons.Default.Add, tab, Modifier.size(20.dp)) }
                         "reels" -> ReelIcon("Watch reels", current)

@@ -7,7 +7,8 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +51,7 @@ fun SettingsScreen(state: AppState, onAction: (Action) -> Unit, backup: BackupAc
             items(GrowthPresets.choices, key = { it.name }) { preset ->
                 val selected = state.settings.preset == preset
                 val color by animateColorAsState(
-                    if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .12f) else MaterialTheme.colorScheme.surface,
+                    if (selected) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
                     label = "growth-choice"
                 )
                 Surface(
@@ -283,7 +284,11 @@ fun NotificationControls(state: AppState, onAction: (Action) -> Unit) {
 
 @Composable
 fun ToggleSetting(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f)); Switch(value, onChange)
+    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).toggleable(value, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Switch(value, onCheckedChange = null, colors = SwitchDefaults.colors(
+            checkedTrackColor = MaterialTheme.colorScheme.onSurface,
+            checkedThumbColor = MaterialTheme.colorScheme.surface))
     }
 }

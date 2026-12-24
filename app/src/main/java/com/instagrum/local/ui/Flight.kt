@@ -56,7 +56,8 @@ internal fun PhotoOverlay(state: AppState, dispatch: (Action) -> Unit, flight: F
     var to by remember { mutableStateOf(Rect.Zero) }
     var opening by remember { mutableStateOf(false) }
     val home = state.session.screen == "main" && state.session.tab in listOf("home", "profile")
-    LaunchedEffect(id, home, first?.id) {
+    val inGrid = home || state.session.tab == "search"
+    LaunchedEffect(id, inGrid, first?.id) {
         val previous = flight.active
         val previousBounds = flight.detail?.translate(0f, flight.pull)
         flight.pull = 0f
@@ -66,7 +67,7 @@ internal fun PhotoOverlay(state: AppState, dispatch: (Action) -> Unit, flight: F
         opening = false
         val publish = home && first != null && flight.pending != null && first.id != flight.pending
         if (home) flight.pending = null
-        if (!home) return@LaunchedEffect
+        if (!inGrid) return@LaunchedEffect
         val post = when {
             id != null -> state.posts.find { it.id == id }
             publish -> first

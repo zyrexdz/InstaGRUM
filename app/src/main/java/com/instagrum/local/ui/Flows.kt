@@ -8,6 +8,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -106,7 +114,7 @@ fun ReelsScreen(state: AppState, onAction: (Action) -> Unit) {
                 ) {
                     IconButton(onClick = { onAction(Action.LikePost(post.id)) }) {
                         Icon(
-                            if (post.liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            if (post.liked) Icons.Default.Favorite else HeartOutline,
                             "Like reel",
                             tint = if (post.liked) HeartColor else Color.White
                         )
@@ -114,7 +122,7 @@ fun ReelsScreen(state: AppState, onAction: (Action) -> Unit) {
                     Text(formatCount(post.likes), color = Color.White)
                     IconButton(onClick = { comments = post.id }) {
                         Icon(
-                            Icons.Default.ChatBubbleOutline,
+                            CommentOutline,
                             "Open reel comments",
                             tint = Color.White
                         )
@@ -122,7 +130,7 @@ fun ReelsScreen(state: AppState, onAction: (Action) -> Unit) {
                     Text(formatCount(post.commentCount), color = Color.White)
                     IconButton(onClick = { onAction(Action.SavePost(post.id)) }) {
                         Icon(
-                            if (post.saved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                            if (post.saved) Icons.Default.Bookmark else SaveOutline,
                             "Save reel",
                             tint = Color.White
                         )
@@ -136,13 +144,23 @@ fun ReelsScreen(state: AppState, onAction: (Action) -> Unit) {
 @Composable
 fun NotificationsScreen(state: AppState, onAction: (Action) -> Unit) {
     var selected by remember { mutableStateOf<FakePerson?>(null) }
+    var filter by rememberSaveable { mutableStateOf("All") }
     val now = System.currentTimeMillis()
-    val groups = remember(state.activity, now / 60000) { state.activity.groupBy {
-        when {
-            now - it.createdAt < 86400000 -> "Today"
-            now - it.createdAt < 7 * 86400000L -> "This week"
-            else -> "Earlier"
-        }
+    val groups = remember(state.activity, now / 60000, filter) {
+        state.activity.filter { event ->
+            when (filter) {
+                "Follows" -> event.kind == InteractionKind.FOLLOW
+                "Comments" -> event.kind == InteractionKind.COMMENT
+                "Likes" -> event.kind == InteractionKind.LIKE
+                "Stories" -> event.storyId != null
+                else -> true
+            }
+        }.groupBy {
+            when {
+                now - it.createdAt < 86400000 -> "Today"
+                now - it.createdAt < 7 * 86400000L -> "This week"
+                else -> "Earlier"
+            }
         }
     }
     AppScaffold(state, onAction) { padding ->
@@ -151,16 +169,22 @@ fun NotificationsScreen(state: AppState, onAction: (Action) -> Unit) {
             contentPadding = PaddingValues(vertical = 8.dp)
         ) {
             item {
-                Row(Modifier.padding(horizontal = 18.dp)) {
-                    SectionTitle(
-                        "Activity",
-                        "Mark read"
-                    ) { onAction(Action.ReadEvents) }
+                Row(Modifier.padding(horizontal = 16.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Activity", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    if (state.activity.any { !it.read }) TextButton(onClick = { onAction(Action.ReadEvents) }) { Text("Mark read") }
                 }
+            }
+            if (state.activity.isNotEmpty()) item {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("All", "Follows", "Comments", "Likes", "Stories")) { name ->
+                        FilterTab(name, filter == name) { filter = name }
+                    }
+                }
+                if (groups.isEmpty()) EmptyGrid("No " + filter.lowercase() + " yet")
             }
             if (state.activity.isEmpty()) item {
                 Column(Modifier.fillMaxWidth().padding(36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.FavoriteBorder, null, Modifier.size(46.dp))
+                    Icon(HeartOutline, null, Modifier.size(46.dp))
                     Text(
                         "Your activity starts here",
                         fontWeight = FontWeight.SemiBold,
@@ -208,7 +232,7 @@ fun NotificationsScreen(state: AppState, onAction: (Action) -> Unit) {
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(12.dp, 5.dp)
                         ) { Text(if (person.followed) "Following" else "Follow back") }
-                        else if (media != null) MediaContent(media, Modifier.size(44.dp, 52.dp))
+                        else if (media != null) MediaContent(media, Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)))
                     }
                 }
             }
@@ -234,6 +258,7 @@ fun PersonRow(person: FakePerson, onAction: (Action) -> Unit, onOpen: () -> Unit
         Button(
             onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onAction(Action.Follow(person.id)) },
             shape = RoundedCornerShape(8.dp),
+            colors = if (person.followed) ButtonDefaults.filledTonalButtonColors() else actionColors(),
             contentPadding = PaddingValues(14.dp, 5.dp)
         ) {
             AnimatedContent(person.followed, label = "follow-state") { Text(if (it) "Following" else "Follow") }
@@ -304,25 +329,62 @@ fun PersonSheet(state: AppState, original: FakePerson, onAction: (Action) -> Uni
 }
 
 @Composable
-fun LocalSearch(state: AppState, onAction: (Action) -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
-    var selected by remember { mutableStateOf<FakePerson?>(null) }
-    val people = remember(state.people, query) {
-        state.people.filter { it.username.contains(query.trim(), true) || it.displayName.contains(query.trim(), true) }
+private fun FilterTab(label: String, active: Boolean, click: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val background by androidx.compose.animation.animateColorAsState(
+        if (active) colors.onSurface else colors.surfaceVariant, Motion.quick(), label = "filter")
+    Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { selected = active }.clickable(onClick = click),
+        contentAlignment = Alignment.Center) {
+        Text(label, Modifier.background(background, RoundedCornerShape(9.dp)).padding(horizontal = 11.dp, vertical = 7.dp),
+            color = if (active) colors.surface else colors.onSurface, style = MaterialTheme.typography.labelLarge)
     }
+}
+
+@Composable
+fun LocalSearch(state: AppState, onAction: (Action) -> Unit, flight: Flight) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var accounts by rememberSaveable { mutableStateOf(state.posts.isEmpty()) }
+    var selected by remember { mutableStateOf<FakePerson?>(null) }
+    val term = query.trim()
+    val posts = remember(state.posts, term) {
+        if (term.isEmpty()) state.posts else state.posts.filter {
+            it.caption.contains(term, true) || it.location.contains(term, true)
+        }
+    }
+    val people = remember(state.people, term) {
+        if (term.isEmpty()) state.people else state.people.filter {
+            it.username.contains(term, true) || it.displayName.contains(term, true)
+        }
+    }
+    val colors = MaterialTheme.colorScheme
     AppScaffold(state, onAction) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
-            TextField(query, { query = it.take(80) }, Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                singleLine = true, placeholder = { Text("Search your audience") },
-                leadingIcon = { Icon(Icons.Default.Search, null) }, shape = RoundedCornerShape(12.dp),
-                colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent))
-            LazyColumn {
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            BasicTextField(query, { query = it.take(80) }, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)
+                .testTag("localSearch"), singleLine = true, cursorBrush = SolidColor(colors.primary),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface), decorationBox = { field ->
+                    Row(Modifier.heightIn(min = 48.dp).background(colors.surfaceVariant, RoundedCornerShape(14.dp)),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(SearchOutline, null, Modifier.padding(horizontal = 12.dp).size(21.dp), tint = colors.onSurfaceVariant)
+                        Box(Modifier.weight(1f)) {
+                            if (query.isEmpty()) Text("Search", color = colors.onSurfaceVariant)
+                            field()
+                        }
+                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Default.Cancel, "Clear search", tint = colors.onSurfaceVariant)
+                        }
+                    }
+                })
+            Row(Modifier.padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterTab("Posts", !accounts) { accounts = false }
+                FilterTab("Accounts", accounts) { accounts = true }
+            }
+            if (accounts) LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp)) {
                 items(people, key = { it.id }) { person -> PersonRow(person, onAction) { selected = person } }
-                if (people.isEmpty()) item {
-                    Text(if (query.isBlank()) "People who interact with you will appear here." else "No results",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                if (people.isEmpty()) item { EmptyGrid(if (term.isEmpty()) "Your audience will appear here" else "No matching accounts") }
+            } else if (posts.isEmpty()) EmptyGrid(if (term.isEmpty()) "Your posts will appear here" else "No matching posts")
+            else LazyVerticalGrid(GridCells.Fixed(3), horizontalArrangement = Arrangement.spacedBy(1.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                gridItems(posts, key = { it.id }) { post -> PostTile(post, flight, Modifier.animateItem(), onAction) }
             }
         }
     }

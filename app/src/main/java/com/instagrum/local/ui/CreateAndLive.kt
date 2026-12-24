@@ -8,6 +8,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -103,20 +105,33 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
             )
         )
     }
-    InstaTheme(true) {
-        Box(Modifier.fillMaxSize().background(Color.Black).testTag("creator")) {
+    val composing = draft.stage == "editor" && !story && !live
+    InstaTheme(!composing || state.settings.darkMode) {
+        val colors = MaterialTheme.colorScheme
+        Surface(Modifier.fillMaxSize().testTag("creator"), color = if (composing) colors.background else Color.Black) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp))) {
+                if (composing) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = ::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                        Text(if (reel) "New reel" else "New post", Modifier.weight(1f).padding(start = 8.dp),
+                            style = MaterialTheme.typography.titleLarge)
+                        IconButton(onClick = { onAction(Action.Navigate()) }) { Icon(Icons.Default.Close, "Close creation") }
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth().then(if (composing) Modifier.padding(16.dp) else Modifier)
+                    .clip(RoundedCornerShape(12.dp))) {
                     AnimatedContent(
                         draft.stage,
                         transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
                         label = "capture-preview"
                     ) { stage ->
                         if (stage == "editor") {
-                            Box(Modifier.fillMaxSize().onGloballyPositioned { flight.editor = it.frame() }) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                val preview = if (composing) Modifier.aspectRatio(if (reel) .7f else .8f)
+                                    .clip(RoundedCornerShape(12.dp)) else Modifier.fillMaxSize()
                                 MediaContent(
                                     draft.media,
-                                    Modifier.fillMaxSize(),
+                                    preview.onGloballyPositioned { flight.editor = it.frame() },
                                     playVideo = true,
                                     paused = publishing || textEditor || stickers,
                                     controls = false
@@ -137,7 +152,7 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
                             onRecordingProgress = { recordProgress = it }
                         )
                     }
-                    Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (!composing) Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         CreatorIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back", ::back)
                         Spacer(Modifier.weight(1f))
                         if (draft.stage == "editor" && story) {
@@ -194,14 +209,22 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
                         modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp)
                     )
                 }
-                if (draft.stage == "editor" && !story && !live) {
-                    OutlinedTextField(
-                        draft.caption,
-                        { update(draft.copy(caption = it.take(2200))) },
-                        Modifier.fillMaxWidth().padding(12.dp).testTag("captionInput"),
-                        placeholder = { Text("Write a caption…") },
-                        maxLines = 3
-                    )
+                if (composing) {
+                    BasicTextField(draft.caption, { update(draft.copy(caption = it.take(2200))) },
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("captionInput"),
+                        cursorBrush = SolidColor(colors.primary), textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                        maxLines = 4, decorationBox = { field ->
+                            Box(Modifier.heightIn(min = 56.dp).padding(vertical = 12.dp)) {
+                                if (draft.caption.isEmpty()) Text("Write a caption…", color = colors.onSurfaceVariant)
+                                field()
+                            }
+                        })
+                    HorizontalDivider(thickness = .5.dp)
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AvatarFromProfile(state.profile, Modifier.size(32.dp))
+                        Text(state.profile.username, Modifier.padding(start = 10.dp).weight(1f), fontWeight = FontWeight.SemiBold)
+                        Text("Offline audience", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
                 }
                 if (draft.stage == "editor" && !live) {
                     Row(
@@ -504,7 +527,9 @@ fun EditProfileDialog(profile: Profile, onAction: (Action) -> Unit, onDismiss: (
         ) {
             Text("Edit profile", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             AvatarFromProfile(profile.copy(avatar = avatar), Modifier.size(80.dp).align(Alignment.CenterHorizontally))
-            PrivateMediaPicker(MediaKind.IMAGE, { avatar = it.path }, "Change profile photo")
+            Box(Modifier.align(Alignment.CenterHorizontally)) {
+                PrivateMediaPicker(MediaKind.IMAGE, { avatar = it.path }, "Change profile photo")
+            }
             OutlinedTextField(
                 username,
                 { username = it.take(30) },
@@ -527,7 +552,8 @@ fun EditProfileDialog(profile: Profile, onAction: (Action) -> Unit, onDismiss: (
                 minLines = 2
             )
             Button(
-                modifier = Modifier.fillMaxWidth(),
+                colors = actionColors(), shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 enabled = username.isNotBlank(),
                 onClick = {
                     onAction(
