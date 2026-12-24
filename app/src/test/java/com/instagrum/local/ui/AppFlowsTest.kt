@@ -125,6 +125,9 @@ class AppFlowsTest {
         compose.onNodeWithContentDescription("create").performClick()
         compose.onNodeWithText("LIVE").performClick()
         compose.onNodeWithTag("startLiveButton").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Going live in").assertIsDisplayed()
+        compose.runOnIdle { assertNull(state.value.activeLive) }
+        compose.mainClock.advanceTimeBy(3100)
         compose.onNodeWithText("LIVE").assertExists()
         compose.runOnIdle { assertNotNull(state.value.activeLive) }
         compose.onNodeWithText("Give people a moment to join.", substring = true).assertIsDisplayed()

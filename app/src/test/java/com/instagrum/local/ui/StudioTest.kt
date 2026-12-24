@@ -266,6 +266,27 @@ class StudioTest {
         ui.runOnIdle { assertTrue(state.value.activity.all { it.read }) }
     }
 
+    @Test fun liveCountdownIsCancelableAndDoesNotStartEarly() {
+        state.value = state.value.copy(draft = CreationDraft(mode = 2, stage = "editor", media = Media(artwork = 4)))
+        launch()
+        ui.onNodeWithContentDescription("create").performClick()
+        ui.onNodeWithTag("startLiveButton").performClick()
+        ui.onNodeWithText("Going live in").assertIsDisplayed()
+        capture("countdown")
+        ui.onNodeWithText("Cancel").performClick()
+        ui.mainClock.advanceTimeBy(3200)
+        ui.runOnIdle { assertNull(state.value.activeLive) }
+        ui.onNodeWithTag("startLiveButton").performClick()
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.mainClock.advanceTimeBy(3200)
+        ui.runOnIdle { assertNull(state.value.activeLive) }
+        ui.onNodeWithTag("startLiveButton").performClick()
+        ui.mainClock.advanceTimeBy(2600)
+        ui.runOnIdle { assertNull(state.value.activeLive) }
+        ui.mainClock.advanceTimeBy(500)
+        ui.runOnIdle { assertNotNull(state.value.activeLive) }
+    }
+
     @Test fun liveHost() {
         startBroadcast()
         capture("live")

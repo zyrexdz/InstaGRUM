@@ -2,6 +2,11 @@ package com.instagrum.local.ui
 
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.semantics.*
+import kotlinx.coroutines.delay
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -44,6 +49,8 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
     var capture by remember { mutableIntStateOf(0) }
     var textEditor by rememberSaveable { mutableStateOf(false) }
     var stickers by rememberSaveable { mutableStateOf(false) }
+    var countdown by remember { mutableIntStateOf(0) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var publishing by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     var recordProgress by remember { mutableFloatStateOf(0f) }
@@ -66,8 +73,32 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
         if (!browsing && draft.mode == 0 && draft.stage == "camera") { browsing = true; return }
         if (draft.stage == "editor") { browsing = draft.mode == 0; update(draft.copy(stage = "camera")) } else onAction(Action.Navigate())
     }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) countdown = 0
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(countdown > 0) {
+        if (countdown == 0) return@LaunchedEffect
+        for (second in 3 downTo 1) {
+            countdown = second
+            delay(1000)
+            if (countdown == 0 || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                countdown = 0
+                return@LaunchedEffect
+            }
+        }
+        countdown = 0
+        publishing = true
+    }
     BackHandler {
-        if (publishing) publishing = false else back()
+        when {
+            countdown > 0 -> countdown = 0
+            publishing -> publishing = false
+            else -> back()
+        }
     }
     LaunchedEffect(publishing) {
         if (!publishing) return@LaunchedEffect
@@ -279,7 +310,7 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
                                             })
                                         } else Modifier.clickable(enabled = !publishing) {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            if (live) publishing = true else if (!reel) capture++
+                                            if (live) { if (countdown == 0) countdown = 3 } else if (!reel) capture++
                                         }
                                     ), contentAlignment = Alignment.Center
                             ) {
@@ -312,6 +343,23 @@ fun CreateScreen(state: AppState, onAction: (Action) -> Unit, flight: Flight, fr
                                     fontWeight = if (draft.mode == mode) FontWeight.Bold else FontWeight.Normal
                                 )
                             }
+                        }
+                    }
+                }
+            }
+            if (countdown > 0) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(.54f)).clickable(
+                    interactionSource = null, indication = null, onClick = {}
+                ), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Going live in", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                        AnimatedContent(countdown, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            transitionSpec = { (fadeIn(Motion.quick()) + scaleIn(Motion.tab(), 1.15f)) togetherWith fadeOut(Motion.quick()) },
+                            label = "live-countdown") { second ->
+                            Text(second.toString(), color = Color.White, fontSize = 100.sp, lineHeight = 124.sp, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(onClick = { countdown = 0 }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Cancel", color = Color.White)
                         }
                     }
                 }
