@@ -167,6 +167,42 @@ class StudioTest {
         launch(scale)
     }
 
+    @Test fun discoverLocalPostsAndActivity() {
+        val people = listOf("cam.j", "mo.santos", "rita_l", "andrew.sun", "kaye99", "liz.dong").mapIndexed { i, name ->
+            FakePerson(name, name, name, "file:///android_asset/avatars/$i.jpg")
+        }
+        val events = people.mapIndexed { i, actor ->
+            val kind = listOf(InteractionKind.LIKE, InteractionKind.COMMENT, InteractionKind.FOLLOW)[i % 3]
+            SocialActivity("event$i", kind, actor, now - i * 40000000L,
+                if (kind == InteractionKind.FOLLOW) null else posts[i].id, text = "What a view!", read = i > 1)
+        }
+        state.value = state.value.copy(posts = posts.mapIndexed { index, post ->
+            if (index == 3) post.copy(caption = "Quiet roads") else post
+        }, people = people, activity = events)
+        launch()
+        ui.onNodeWithContentDescription("Search").performClick()
+        capture("explore")
+        ui.onNodeWithTag("localSearch").performTextInput("roads")
+        ui.onNodeWithTag("grid-frame0").assertDoesNotExist()
+        ui.onNodeWithTag("grid-frame3").assertIsDisplayed().performClick()
+        ui.runOnIdle {
+            assertEquals("frame3", state.value.session.openPostId)
+            ui.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        ui.onNodeWithTag("localSearch").assertTextContains("roads")
+        ui.onNodeWithContentDescription("Clear search").performClick()
+        ui.onNodeWithText("Accounts").performClick()
+        ui.onNodeWithTag("localSearch").performTextInput("santos")
+        ui.onAllNodesWithText("mo.santos").onFirst().assertIsDisplayed()
+        ui.onNodeWithContentDescription("Activity").performClick()
+        capture("activity")
+        ui.onNodeWithText("Comments").performClick()
+        ui.onAllNodesWithText("commented:", substring = true).assertCountEquals(2)
+        ui.onNodeWithText("Follow back").assertDoesNotExist()
+        ui.onNodeWithText("Mark read").performClick()
+        ui.runOnIdle { assertTrue(state.value.activity.all { it.read }) }
+    }
+
     @Test fun liveHost() {
         startBroadcast()
         capture("live")
