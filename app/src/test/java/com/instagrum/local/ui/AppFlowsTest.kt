@@ -110,8 +110,12 @@ class AppFlowsTest {
         compose.mainClock.advanceTimeBy(500)
         compose.waitForIdle()
         compose.onNodeWithTag("storyInsights").assertIsDisplayed()
-        compose.onNodeWithText("Viewers").assertExists()
-        compose.onNodeWithContentDescription("Insights tab", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Viewers").assertIsDisplayed()
+        compose.onNodeWithText("No viewer details yet").assertIsDisplayed()
+        compose.onNodeWithText("Tony").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Insights tab", useUnmergedTree = true).assertIsDisplayed().performClick()
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText("Views").assertIsDisplayed()
     }
 
     @Test
