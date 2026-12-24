@@ -40,7 +40,15 @@ class SnapshotStore(private val directory: File) {
 
     @Synchronized
     fun load(): AppState? {
-        if (!file.exists() && !backup.exists()) return null
+        if (!file.exists() && !backup.exists()) {
+            // A power loss during the first save can leave only a fully written staging file.
+            val staged = File(directory, "instagrum-local-state.tmp")
+            if (!staged.isFile) return null
+            val recovered = decode(staged)
+            replace(staged, file)
+            validated = stamp()
+            return recovered
+        }
         validated = null
         var failure: Exception? = null
         for (candidate in listOf(file, backup)) {
@@ -73,6 +81,11 @@ class SnapshotStore(private val directory: File) {
         val rotate = File(directory, "instagrum-backup.tmp")
         try {
             if (file.exists() && validated != stamp()) load()
+            val reserve = if (file.isFile) file.length() * 2 else 0L
+            val available = directory.usableSpace
+            check(available == 0L || available > reserve + 512 * 1024) {
+                "Not enough space to save safely. Free some storage and retry."
+            }
             FileOutputStream(temporary).use { stream ->
                 val buffered = stream.buffered(65536)
                 json.encodeToStream(state, buffered)
@@ -81,7 +94,10 @@ class SnapshotStore(private val directory: File) {
             }
             // Do not rotate a damaged primary over the last good fallback.
             if (file.exists() && validated == stamp()) {
-                Files.copy(file.toPath(), rotate.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                FileOutputStream(rotate).use { output ->
+                    file.inputStream().use { it.copyTo(output, 65536) }
+                    output.fd.sync()
+                }
                 replace(rotate, backup)
             }
             replace(temporary, file)
