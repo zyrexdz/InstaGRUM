@@ -1,6 +1,7 @@
 package com.instagrum.local.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,15 +24,69 @@ import com.instagrum.local.live.*
 import com.instagrum.local.model.*
 import kotlinx.coroutines.CancellationException
 
-internal class AiControls {
-    var provider by mutableStateOf(Provider.Claude)
-    var model by mutableStateOf(provider.model)
-    var endpoint by mutableStateOf("")
-    var secret by mutableStateOf("")
-    var economy by mutableStateOf(true)
+internal class AiControls(private val store: AiSettingsStore?) {
+    constructor(context: Context) : this(AiSettingsStore(context.noBackupFilesDir))
+    private val saved = store?.load()
+    var provider by mutableStateOf(saved?.provider ?: Provider.Claude)
+    var model by mutableStateOf(saved?.model ?: provider.model)
+    var endpoint by mutableStateOf(saved?.endpoint.orEmpty())
+    var secret by mutableStateOf(saved?.key.orEmpty())
+    var economy by mutableStateOf(saved?.economy ?: true)
+    var hasSaved by mutableStateOf(saved != null)
     var active by mutableStateOf<LiveAi?>(null)
     var error by mutableStateOf("")
     var listening by mutableStateOf(false)
+
+    fun persist() {
+        store?.save(SavedAiSettings(provider, model, endpoint, secret, economy))
+        hasSaved = store != null
+    }
+
+    fun chooseProvider(option: Provider) {
+        if (option == provider) return
+        provider = option
+        model = option.model
+        secret = ""
+        error = ""
+        persist()
+    }
+
+    fun updateEndpoint(value: String) {
+        val trimmed = value.trim()
+        if (trimmed != endpoint) {
+            endpoint = trimmed
+            secret = ""
+            error = ""
+            persist()
+        }
+    }
+
+    fun updateModel(value: String) {
+        model = value.trim()
+        persist()
+    }
+
+    fun updateSecret(value: String) {
+        secret = value.trim()
+        persist()
+    }
+
+    fun updateEconomy(value: Boolean) {
+        economy = value
+        persist()
+    }
+
+    fun clearSaved() {
+        store?.clear()
+        provider = Provider.Claude
+        model = Provider.Claude.model
+        endpoint = ""
+        secret = ""
+        economy = true
+        error = ""
+        active = null
+        hasSaved = false
+    }
 }
 
 @Composable
@@ -66,6 +121,7 @@ internal fun LiveAiPanel(ai: AiControls, dismiss: () -> Unit) {
     val context = LocalContext.current
     var pending by remember { mutableStateOf<LiveAi?>(null) }
     fun enable(config: LiveAi) {
+        ai.persist()
         ai.active = config
         ai.error = ""
         dismiss()
@@ -87,23 +143,17 @@ internal fun LiveAiPanel(ai: AiControls, dismiss: () -> Unit) {
             Text("Simulated viewers react to your voice. Android recognizes English (US) on device when available, otherwise its speech service may send audio online.", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Provider.entries.forEach { option ->
-                    FilterChip(ai.provider == option, onClick = {
-                        if (ai.provider != option) {
-                            ai.provider = option
-                            ai.model = option.model
-                            ai.secret = ""
-                            ai.error = ""
-                        }
-                    }, label = { Text(option.label) })
+                    FilterChip(ai.provider == option, onClick = { ai.chooseProvider(option) },
+                        label = { Text(option.label) })
                 }
             }
             val custom = ai.provider == Provider.Custom
-            if (custom) OutlinedTextField(ai.endpoint, { ai.endpoint = it.trim(); ai.secret = "" },
+            if (custom) OutlinedTextField(ai.endpoint, ai::updateEndpoint,
                 Modifier.fillMaxWidth(), singleLine = true, label = { Text("OpenAI-compatible HTTPS URL") },
                 placeholder = { Text("https://…/v1/chat/completions") })
-            OutlinedTextField(ai.model, { ai.model = it.trim() }, Modifier.fillMaxWidth(),
+            OutlinedTextField(ai.model, ai::updateModel, Modifier.fillMaxWidth(),
                 label = { Text("Model") }, singleLine = true)
-            OutlinedTextField(ai.secret, { ai.secret = it.trim() }, Modifier.fillMaxWidth(), singleLine = true,
+            OutlinedTextField(ai.secret, ai::updateSecret, Modifier.fillMaxWidth(), singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 label = { Text(if (custom) "API key (optional)" else "API key") })
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -112,9 +162,9 @@ internal fun LiveAiPanel(ai: AiControls, dismiss: () -> Unit) {
                     Text(if (ai.economy) "Up to 4 requests per minute" else "Faster · up to 10 requests per minute",
                         style = MaterialTheme.typography.bodyMedium)
                 }
-                Switch(ai.economy, { ai.economy = it })
+                Switch(ai.economy, ai::updateEconomy)
             }
-            Text("Short transcripts go to the selected provider, which may charge you. Keys stay in memory for this Live only. Replies are saved with chat.", style = MaterialTheme.typography.bodyMedium)
+            Text("Short transcripts go to the selected provider, which may charge you. Settings and API key are saved encrypted on this device, excluded from backups. Replies are saved with chat.", style = MaterialTheme.typography.bodyMedium)
             if (ai.error.isNotEmpty()) Text(ai.error, color = MaterialTheme.colorScheme.error)
             val config = LiveAi(ai.provider, ai.secret, ai.model, ai.endpoint, ai.economy)
             Button(onClick = {
@@ -122,6 +172,9 @@ internal fun LiveAiPanel(ai: AiControls, dismiss: () -> Unit) {
                 else { pending = config; permission.launch(Manifest.permission.RECORD_AUDIO) }
             }, modifier = Modifier.fillMaxWidth(), enabled = config.valid && pending == null, colors = actionColors()) {
                 Text("Turn on AI")
+            }
+            if (ai.hasSaved) TextButton(onClick = { ai.clearSaved() }, modifier = Modifier.fillMaxWidth()) {
+                Text("Forget saved settings")
             }
         }
     }

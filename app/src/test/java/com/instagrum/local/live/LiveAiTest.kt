@@ -22,7 +22,7 @@ class LiveAiTest {
         assertEquals("api.anthropic.com", request.url.host)
         assertEquals("test", request.header("x-api-key"))
         val payload = Buffer().also { request.body!!.writeTo(it) }.readUtf8()
-        assertTrue(payload.contains("\"max_tokens\":180"))
+        assertTrue(payload.contains("\"max_tokens\":2048"))
         assertTrue(payload.contains("\"stream\":false"))
         assertFalse(payload.contains("x".repeat(241)))
         assertEquals(listOf("red", "blue"), claude.parse("""{"content":[{"text":"red\nRED\nblue"}]}""", 2))

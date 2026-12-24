@@ -79,7 +79,8 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
     var moderator by remember { mutableStateOf<FakePerson?>(null) }
     var poll by rememberSaveable { mutableStateOf("") }
     var notice by remember { mutableStateOf("") }
-    val ai = remember { AiControls() }
+    val appContext = LocalContext.current.applicationContext
+    val ai = remember(appContext) { AiControls(appContext) }
     if (!muted && !paused && panel != Panel.End && live.endedAt == null) {
         Listen(ai, live, silenced, dispatch)
     }

@@ -38,7 +38,7 @@ internal class LiveAi(val provider: Provider, val key: String, val model: String
         val body = buildJsonObject {
             put("model", model)
             // Some reasoning models spend tokens before emitting the short chat lines.
-            put("max_tokens", maxOf(180, 48 + styles.size * 24))
+            put("max_tokens", maxOf(2048, 256 + styles.size * 80))
             put("stream", false)
             if (claude) put("system", instruction)
             putJsonArray("messages") {
