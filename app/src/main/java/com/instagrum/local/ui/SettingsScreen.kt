@@ -205,11 +205,21 @@ class BackupActions(
     val export: (android.net.Uri) -> Unit,
     val import: (android.net.Uri) -> Unit,
     val deleteAccount: () -> Unit,
+    val archive: (android.net.Uri, Boolean) -> Unit,
 )
 
 @Composable
 private fun BackupControls(state: AppState, backup: BackupActions) {
     var restore by remember { mutableStateOf<android.net.Uri?>(null) }
+    var zipRestore by remember { mutableStateOf<android.net.Uri?>(null) }
+    val archive = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        uri?.let { backup.archive(it, false) }
+    }
+    val chooseArchive = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { zipRestore = it }
+    zipRestore?.let { uri ->
+        ConfirmAction("Restore accounts and private media?", "This replaces account data from the selected archive. Only restore a backup you trust.",
+            { backup.archive(uri, true) }, { zipRestore = null })
+    }
     var confirmDelete by remember { mutableStateOf(false) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let(backup.export)
@@ -237,6 +247,12 @@ private fun BackupControls(state: AppState, backup: BackupActions) {
             onClick = { open.launch(arrayOf("application/json", "text/plain", "*/*")) },
             modifier = Modifier.weight(1f)
         ) { Text("Restore") }
+    }
+    Text("ZIP includes private photos, videos and messages across all accounts. Unencrypted · maximum 1 GB.",
+        style = MaterialTheme.typography.bodySmall)
+    Row {
+        TextButton(onClick = { archive.launch("instagrum-private.zip") }) { Text("Save with media") }
+        TextButton(onClick = { chooseArchive.launch(arrayOf("application/zip", "application/x-zip-compressed")) }) { Text("Restore ZIP") }
     }
     if (state.accounts.size > 1) TextButton(onClick = { confirmDelete = true }) {
         Text("Delete this account", color = MaterialTheme.colorScheme.error)

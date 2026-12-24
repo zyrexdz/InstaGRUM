@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.instagrum.local.data.SimulatorRuntime
+import com.instagrum.local.data.PortableBackup
 import com.instagrum.local.model.Action
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,6 +44,39 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             onResult(message)
         }
     }
+
+    fun archive(uri: android.net.Uri, context: android.content.Context, restore: Boolean, onResult: (String) -> Unit) =
+        transfer(onResult) {
+            val metadata = java.io.File.createTempFile("metadata", ".json", context.cacheDir)
+            val archive = java.io.File.createTempFile("media", ".zip", context.cacheDir)
+            try {
+                if (restore) {
+                    requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                        archive.outputStream().use { output ->
+                            val buffer = ByteArray(65536)
+                            var size = 0L
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count == -1) break
+                                size += count
+                                require(size <= PortableBackup.LIMIT) { "Archive exceeds 1 GB." }
+                                output.write(buffer, 0, count)
+                            }
+                        }
+                    }
+                    PortableBackup.unpack(context, archive, metadata)
+                    val count = metadata.inputStream().buffered().use { runtime.importBackup(it) }
+                    "Restored $count account(s) with media."
+                } else {
+                    metadata.outputStream().buffered().use { runtime.exportBackup(it) }
+                    PortableBackup.pack(context, metadata, archive)
+                    requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { out ->
+                        archive.inputStream().use { it.copyTo(out, 65536) }
+                    }
+                    "Archive saved with media."
+                }
+            } finally { metadata.delete(); archive.delete() }
+        }
 
     fun exportBackup(target: android.net.Uri, context: android.content.Context, onResult: (String) -> Unit) =
         transfer(onResult) {

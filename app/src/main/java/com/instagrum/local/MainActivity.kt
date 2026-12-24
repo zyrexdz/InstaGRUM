@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
                                 value, viewModel::dispatch, BackupActions(
                                     export = { uri -> viewModel.exportBackup(uri, context) { toast(it) } },
                                     import = { uri -> viewModel.importBackup(uri, context) { toast(it) } },
+                                    archive = { uri, restore -> viewModel.archive(uri, context, restore) { toast(it) } },
                                     deleteAccount = viewModel::deleteAccount
                                 )
                             )
