@@ -58,6 +58,10 @@ class StudioTest {
             Thread.sleep(60) // Coil starts a request on the first draw, then decodes off-thread.
             ui.mainClock.advanceTimeBy(100)
         }
+        frame(name)
+    }
+
+    private fun frame(name: String) {
         ui.runOnIdle {
             val root = ui.activity.window.decorView
             val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
@@ -142,5 +146,78 @@ class StudioTest {
         ui.onNodeWithContentDescription("Saved").performClick()
         ui.onNodeWithTag("grid-frame0").assertIsDisplayed()
         ui.onNodeWithTag("grid-frame1").assertDoesNotExist()
+    }
+
+    private fun startBroadcast(scale: Float = 1f) {
+        val names = listOf("june.moves", "cloud.lee", "jessb", "rafaelsoto", "kali_w")
+        val lines = listOf("Just made it!", "Where is this?", "That light 😍", "Hello from Madrid", "Can we see the other side?")
+        val people = names.mapIndexed { i, name -> FakePerson(name, name, name, "file:///android_asset/avatars/$i.jpg") }
+        val config = LiveConfig(title = "Blue hour walk", thumbnail = Media(path = "file:///android_asset/photos/4.jpg"))
+        val live = LiveSession("demo", config, now, elapsedSeconds = 72.0, viewers = 247, peakViewers = 284,
+            likes = 89, totalComments = 17, newFollowers = 6,
+            chat = people.mapIndexed { i, p -> Comment("row$i", p, lines[i], now) },
+            audience = people.map { LiveViewer(it, 1.0, 400.0, true) })
+        state.value = state.value.copy(activeLive = live, session = UiSession(screen = "live"))
+        launch(scale)
+    }
+
+    @Test fun liveHost() {
+        startBroadcast()
+        capture("live")
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.runOnIdle {
+                val session = state.value.activeLive!!
+                state.value = state.value.copy(activeLive = session.copy(likes = 93, viewers = 249))
+            }
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeByFrame()
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(576)
+            ui.onNodeWithContentDescription("249", useUnmergedTree = true).assertExists()
+            frame("live-reactions")
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        ui.onNodeWithText("Where is this?").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Pin comment").assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("Unpin comment").assertIsDisplayed()
+        ui.onNodeWithTag("liveComment").performTextInput("Right by the river")
+        ui.onNodeWithContentDescription("Send live comment").performClick()
+        ui.onNodeWithText("Right by the river").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Hype the room").performClick()
+        ui.onNodeWithContentDescription("Stop hype").assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("Like livestream").performClick()
+        ui.runOnIdle {
+            val live = state.value.activeLive!!
+            assertEquals(18L, live.totalComments)
+            assertEquals(94L, live.likes)
+            assertEquals(0.0, live.hypeUntil, 0.0)
+        }
+        ui.onNodeWithContentDescription("End livestream").performClick()
+        frame("live-end")
+        ui.onNodeWithText("Cancel").assertIsDisplayed().performClick()
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithText("End now").assertIsDisplayed().performClick()
+        ui.runOnIdle {
+            assertNull(state.value.activeLive)
+            assertEquals(94L, state.value.liveHistory.single().likes)
+        }
+        ui.onNodeWithText("Live history").assertIsDisplayed()
+        ui.onNodeWithText("Blue hour walk").assertIsDisplayed()
+        ui.onNodeWithText("New followers").assertIsDisplayed()
+        capture("live-recap")
+    }
+
+    @Test @Config(qualifiers = "w360dp-h680dp-mdpi")
+    fun liveCompact() {
+        startBroadcast(1.3f)
+        ui.onNodeWithContentDescription("Toggle simulated microphone").assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("Toggle camera").performClick()
+        ui.onNodeWithContentDescription("Toggle camera").performClick()
+        capture("live-small")
+        ui.onNodeWithContentDescription("Viewers").assertIsDisplayed().performClick()
+        ui.onNodeWithText("247 watching").assertIsDisplayed()
+        ui.onNodeWithText("Showing a sample of current viewers").assertIsDisplayed()
     }
 }

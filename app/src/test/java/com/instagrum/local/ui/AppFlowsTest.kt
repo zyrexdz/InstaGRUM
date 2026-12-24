@@ -124,15 +124,9 @@ class AppFlowsTest {
         completeOnboarding()
         compose.onNodeWithContentDescription("create").performClick()
         compose.onNodeWithText("LIVE").performClick()
-        compose.runOnIdle {
-            dispatch(
-                Action.StartLive(
-                    LiveConfig(title = "Test live", durationMinutes = 60)
-                )
-            )
-        }
+        compose.onNodeWithTag("startLiveButton").assertIsDisplayed().performClick()
         compose.onNodeWithText("LIVE").assertExists()
         compose.runOnIdle { assertNotNull(state.value.activeLive) }
-        compose.onNodeWithText("Give people a moment to join.", substring = true).assertExists()
+        compose.onNodeWithText("Give people a moment to join.", substring = true).assertIsDisplayed()
     }
 }
