@@ -161,7 +161,7 @@ object StateReducer {
                     viralPotential = action.viralPotential.coerceIn(0, 100),
                     publishedAtSimulation = s.engine.elapsedSeconds
                 )
-                s.copy(posts = listOf(post) + s.posts, session = UiSession(openPostId = id), draft = CreationDraft())
+                s.copy(posts = listOf(post) + s.posts, session = if (action.returnToGrid) UiSession() else UiSession(openPostId = id), draft = CreationDraft())
             }
 
             is Action.CreateStory -> s.copy(

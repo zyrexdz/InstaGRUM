@@ -19,7 +19,8 @@ sealed interface Action {
     data class SetSeed(val seed: Long) : Action
     data class CreatePost(
         val media: Media, val caption: String, val location: String,
-        val likes: Long, val comments: Long, val views: Long, val viralPotential: Int
+        val likes: Long, val comments: Long, val views: Long, val viralPotential: Int,
+        val returnToGrid: Boolean = false
     ) : Action
 
     data class CreateStory(
