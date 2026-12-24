@@ -101,10 +101,20 @@ class StudioTest {
         capture("thread")
     }
 
+    @Test fun galleryPermissionsMatchAndroidVersion() {
+        val prefix = "android.permission."
+        assertEquals(listOf(prefix + "READ_EXTERNAL_STORAGE"), galleryPermissions(32).toList())
+        val photos = listOf(prefix + "READ_MEDIA_IMAGES", prefix + "READ_MEDIA_VIDEO")
+        assertEquals(photos, galleryPermissions(33).toList())
+        assertEquals(photos + (prefix + "READ_MEDIA_VISUAL_USER_SELECTED"), galleryPermissions(34).toList())
+    }
+
     @Test fun recentsAndPublishOptions() {
         state.value = state.value.copy(draft = CreationDraft())
         launch()
         ui.onNodeWithContentDescription("create").performClick()
+        ui.onNodeWithText("Allow gallery access").assertIsDisplayed().assertHasClickAction()
+        ui.onNodeWithText("Select").assertIsDisplayed().assertHasClickAction()
         capture("recents")
         ui.onNodeWithContentDescription("Recent media 2").performClick()
         ui.onNodeWithText("Next").performClick()

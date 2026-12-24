@@ -2,6 +2,7 @@ package com.instagrum.local.ui
 
 import android.net.Uri
 import android.view.TextureView
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -210,7 +211,7 @@ fun PrivateMediaPicker(
     var error by remember { mutableStateOf<String?>(null) }
     val currentKind by rememberUpdatedState(kind)
     val callback by rememberUpdatedState(onSelected)
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             importing = true
             val selectedKind = currentKind
@@ -230,12 +231,16 @@ fun PrivateMediaPicker(
     }
     val launch = {
         error = null
-        launcher.launch(
-            if (mixed) arrayOf(
-                "image/*",
-                "video/*"
-            ) else arrayOf(if (kind == MediaKind.IMAGE) "image/*" else "video/*")
-        )
+        try {
+            val type = when {
+                mixed -> ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                kind == MediaKind.IMAGE -> ActivityResultContracts.PickVisualMedia.ImageOnly
+                else -> ActivityResultContracts.PickVisualMedia.VideoOnly
+            }
+            launcher.launch(PickVisualMediaRequest(type))
+        } catch (_: android.content.ActivityNotFoundException) {
+            error = "No system gallery is available."
+        }
     }
     if (compact) {
         IconButton(onClick = launch, enabled = !importing, modifier = Modifier.size(if (shutter) 76.dp else 48.dp)) {
