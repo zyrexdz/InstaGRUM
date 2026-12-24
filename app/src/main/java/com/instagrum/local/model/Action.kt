@@ -42,6 +42,7 @@ sealed interface Action {
     data class DeletePost(val id: String) : Action
     data class AddComment(val postId: String, val text: String, val parentId: String? = null) : Action
     data class LikeComment(val postId: String, val commentId: String) : Action
+    data class Mention(val storyId: String, val username: String) : Action
     data class StoryReply(val id: String, val text: String) : Action
     data class Highlight(val id: String, val name: String) : Action
     data class DeleteStory(val id: String) : Action
@@ -65,6 +66,7 @@ sealed interface Action {
     data object LiveLike : Action
     data object LiveHype : Action
     data object LiveDehype : Action
+    data class AudienceReply(val liveId: String, val viewerId: String, val text: String) : Action
     data class LiveComment(val text: String) : Action
     data object ReadEvents : Action
     data object Refresh : Action

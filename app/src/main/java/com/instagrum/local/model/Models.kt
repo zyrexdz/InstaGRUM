@@ -85,6 +85,7 @@ data class Story(
     val viewers: List<StoryVisit> = emptyList(),
     val insights: StoryInsights = StoryInsights(),
     val answers: Map<String, String> = emptyMap(),
+    val mentions: List<String> = emptyList(),
     val reactionCounts: Map<String, Long> = emptyMap(),
     val overlay: StoryOverlay = StoryOverlay(),
 )
@@ -201,6 +202,7 @@ data class LiveSession(
     val hypeUntil: Double = 0.0,
     val audience: List<LiveViewer> = emptyList(),
     val arrivalClock: Double = -1.0,
+    @kotlinx.serialization.Transient val lastReactionAt: Long = 0L,
     val chatClock: Double = -1.0,
     val likeClock: Double = -1.0,
     val phaseUntil: Double = 0.0,

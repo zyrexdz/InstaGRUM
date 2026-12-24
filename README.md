@@ -1,6 +1,6 @@
 # InstaGRUM
 
-An offline creator simulator for Android. Post a photo from your phone, watch a fictional audience react, then go Live and see who comes back. No login, server or Internet permission.
+An offline creator simulator for Android. Post a photo from your phone, watch a fictional audience react, then go Live and see who comes back. No login is required. The live simulator works offline. The only online features are optional: the AI audience you enable manually during a Live, and the device speech service when it is not on-device.
 
 **Already using GitHub v1.1?** Keep it installed. Version 1.3 uses a different signing key and cannot update v1.1 in place. Uninstalling erases local data.
 
@@ -24,7 +24,17 @@ Start a Live with a three-second countdown. Cancel or press Back before it reach
 
 [![Messages inbox with fictional creators, the Live recap with session totals, and the light theme profile](docs/v1.2/community.png)](docs/v1.2/community.png)
 
-Returning fans can reference earlier posts. Messages, replies and Live chat come from local rules and templates. The app can use caption topics, but it does not analyze your photos or contact real people.
+Returning fans can reference earlier posts. By default, messages, replies and Live chat come from local rules and templates. The app can use caption topics, but it does not analyze your photos or contact real people.
+
+## Optional AI audience
+
+The app includes the AI audience. It stays off until you turn it on during a Live, and normal simulation makes no network requests. Build it like the rest of the app with `./gradlew assembleDebug`.
+
+During Live, tap the sparkle icon or **Live options → AI audience**. Choose Claude, OpenAI or a trusted custom HTTPS endpoint implementing OpenAI Chat Completions (full URL, model, optional bearer key). Enter credentials in the app, then tap **Turn on AI**. Tap the status or sparkle to turn it off. Muting, leaving the foreground or pausing simulation suspends listening. Keys are in memory only; leaving Live clears setup.
+
+Android recognizes English (US) on device where supported; install the English speech pack. Otherwise the system service may process audio online. Short transcript excerpts go to your chosen provider, which may charge you. Transcripts are not saved separately, but generated comments may repeat speech and are stored in local chat and backups. Only fictional viewers respond. Speech is processed by phrase, not word-by-word, and accuracy and latency depend on the device and service.
+
+Save tokens groups multiple reactions into one request at least 15 seconds apart (6 seconds with saving off) during continuous use. The app does not request reactions during silence or without eligible viewers. Switching off cannot undo a request already sent.
 
 ## Battery and background activity in v1.3
 

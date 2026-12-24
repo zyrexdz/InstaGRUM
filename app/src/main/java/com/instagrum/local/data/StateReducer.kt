@@ -225,6 +225,11 @@ object StateReducer {
                 }) else p
             }
 
+            is Action.Mention -> s.copy(stories = s.stories.map {
+                if (it.id == action.storyId && action.username.matches(Regex("[A-Za-z0-9_.]{1,30}")))
+                    it.copy(mentions = (it.mentions + action.username).distinct().takeLast(5)) else it
+            })
+
             is Action.StoryReply -> s.copy(stories = s.stories.map {
                 if (it.id == action.id && action.text.isNotBlank()) it.copy(
                     replies = (it.replies + action.text.trim().take(500)).takeLast(100)
@@ -346,6 +351,16 @@ object StateReducer {
             Action.LiveDehype -> s.copy(activeLive = s.activeLive?.let {
                 it.copy(hypeUntil = 0.0)
             })
+
+            is Action.AudienceReply -> {
+                val live = s.activeLive ?: return s
+                if (live.id != action.liveId || live.endedAt != null || s.settings.paused || s.settings.frozen ||
+                    action.text.isBlank() || live.viewers <= 0) return s
+                val viewer = live.audience.take(live.viewers).find { it.person.id == action.viewerId } ?: return s
+                val comment = Comment(id, viewer.person, action.text.trim().take(120), now)
+                s.copy(activeLive = live.copy(chat = (live.chat + comment).takeLast(80),
+                    totalComments = (live.totalComments + 1).stat(), lastReactionAt = now))
+            }
 
             is Action.LiveComment -> if (action.text.isBlank()) s else s.copy(activeLive = s.activeLive?.let {
                 it.copy(

@@ -296,6 +296,53 @@ class StudioTest {
         launch(scale)
     }
 
+    @Test fun storyActionsAndReactions() {
+        val viewer = FakePerson("1", "tony", "Tony", "file:///android_asset/avatars/1.jpg")
+        val story = Story("story", Media(artwork = 4), createdAt = now, expiresAt = now + 86400000,
+            views = 1, viewers = listOf(StoryVisit(viewer, now, "❤️")))
+        state.value = state.value.copy(stories = listOf(story), session = UiSession(openStoryId = story.id))
+        ui.mainClock.autoAdvance = false
+        try {
+            launch()
+            ui.mainClock.advanceTimeBy(200)
+            capture("story")
+            ui.onNodeWithText("More").assertIsDisplayed()
+            ui.onNodeWithText("Mention").performClick()
+            ui.mainClock.advanceTimeBy(300)
+            ui.mainClock.autoAdvance = true
+            ui.onNode(hasSetTextAction()).performTextInput("tony")
+            ui.mainClock.autoAdvance = false
+            ui.mainClock.advanceTimeBy(300)
+            ui.onNodeWithText("Add mention").performClick()
+            ui.mainClock.advanceTimeBy(300)
+            ui.onNodeWithText("@tony").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Story insights").assertIsDisplayed()
+        } finally { ui.mainClock.autoAdvance = true }
+    }
+
+    @Test fun reactionBadge() {
+        val viewer = FakePerson("1", "tony", "Tony", "file:///android_asset/avatars/1.jpg")
+        val story = Story("story", Media(artwork = 4), createdAt = now, expiresAt = now + 86400000,
+            views = 1, viewers = listOf(StoryVisit(viewer, now, "❤️")))
+        ui.setContent { InstaTheme(true) { MediaProvider {
+            StoryInsightsPanel(state.value.copy(stories = listOf(story)), story.id, {}, {})
+        } } }
+        ui.onNodeWithText("Who viewed your story").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Liked story").assertIsDisplayed()
+    }
+
+    @Test fun aiSettings() {
+        startBroadcast()
+        val tool = ui.onNodeWithContentDescription("AI audience")
+        tool.performClick()
+        ui.onNodeWithText("Turn on AI").assertIsNotEnabled()
+        ui.onNodeWithText("Claude").assertIsDisplayed()
+        ui.onNodeWithText("OpenAI").performClick()
+        ui.onNodeWithText("gpt-4o-mini").assertIsDisplayed()
+        ui.onNodeWithText("Custom").performClick()
+        ui.onNodeWithText("OpenAI-compatible HTTPS URL").assertIsDisplayed()
+    }
+
     @Test fun discoverLocalPostsAndActivity() {
         val people = listOf("cam.j", "mo.santos", "rita_l", "andrew.sun", "kaye99", "liz.dong").mapIndexed { i, name ->
             FakePerson(name, name, name, "file:///android_asset/avatars/$i.jpg")

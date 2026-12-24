@@ -107,11 +107,11 @@ class AndroidStorageTest {
     }
 
     @Test
-    fun applicationHasNoInternetPermission() {
+    fun internetPermissionSupportsOptionalLiveAi() {
         val info = context.packageManager.getPackageInfo(
             context.packageName,
             android.content.pm.PackageManager.GET_PERMISSIONS
         )
-        assertFalse(info.requestedPermissions.orEmpty().contains("android.permission.INTERNET"))
+        assertTrue(info.requestedPermissions.orEmpty().contains("android.permission.INTERNET"))
     }
 }

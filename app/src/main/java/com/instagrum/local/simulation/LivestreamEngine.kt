@@ -133,7 +133,8 @@ object LivestreamEngine {
         val chatters = audience.filter { it.talkative && elapsed - it.joinedAt > 6 }
 
         val chatPressure = (viewerCount.toDouble() / audience.size.coerceAtLeast(1)).coerceIn(1.0, 400.0)
-        val chatCount = timing.events(
+        // Give spoken reactions a chance to be read even in very busy rooms.
+        val chatCount = if (s.lastReactionAt > 0 && now - s.lastReactionAt in 0L..4500L) 0 else timing.events(
             "chat",
             dt * chatters.size * chatPressure * .024 * (c.commentsPerMinute / 35).coerceIn(0.0, 20.0) *
                     settings.liveCommentMultiplier,

@@ -1,11 +1,7 @@
 package com.instagrum.local.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -44,6 +40,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.instagrum.local.model.*
 
+@Composable
+private fun StoryTheme(content: @Composable () -> Unit) {
+    InstaTheme(true) { CompositionLocalProvider(LocalContentColor provides Color.White, content = content) }
+}
+
 private fun formatStoryTime(timestamp: Long): String {
     val diff = (System.currentTimeMillis() - timestamp).coerceAtLeast(0) / 1000
     return when {
@@ -54,17 +55,28 @@ private fun formatStoryTime(timestamp: Long): String {
     }
 }
 
+private fun addStory(state: AppState, dispatch: (Action) -> Unit) {
+    dispatch(Action.SaveDraft(state.draft.copy(mode = 1, stage = "camera")))
+    dispatch(Action.Navigate("create"))
+}
+
 @Composable
-private fun DownwardCaret(modifier: Modifier = Modifier, color: Color = Color(0xFF282828)) {
-    Canvas(modifier = modifier) {
-        val path = Path().apply {
-            moveTo(0f, 0f)
-            lineTo(size.width, 0f)
-            lineTo(size.width / 2f, size.height)
-            close()
+private fun BoxScope.StoryHeart(id: String, likes: Long) {
+    val rise = remember(id) { androidx.compose.animation.core.Animatable(1f) }
+    var count by remember(id) { mutableLongStateOf(likes) }
+    LaunchedEffect(likes) {
+        if (likes > count) {
+            count = likes
+            rise.snapTo(0f)
+            rise.animateTo(1f, androidx.compose.animation.core.tween(1500))
         }
-        drawPath(path, color = color)
     }
+    Icon(Icons.Default.Favorite, null, Modifier.align(Alignment.BottomStart).padding(start = 64.dp, bottom = 48.dp)
+        .size(44.dp).graphicsLayer {
+            translationY = -rise.value * 110.dp.toPx()
+            alpha = ((1f - rise.value) * 3).coerceAtMost(1f)
+            rotationZ = -10f + rise.value * 18f
+        }, tint = Color(0xFFFF2882))
 }
 
 @Composable
@@ -80,7 +92,7 @@ private fun StoryActionItem(
             .padding(horizontal = 4.dp, vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.size(26.dp), contentAlignment = Alignment.Center) {
             icon()
         }
         Spacer(Modifier.height(4.dp))
@@ -88,7 +100,7 @@ private fun StoryActionItem(
             text = label,
             color = Color.White,
             fontSize = 11.sp,
-            fontWeight = FontWeight.Normal,
+            fontWeight = FontWeight.Medium,
             maxLines = 1
         )
     }
@@ -112,13 +124,17 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
     var reply by rememberSaveable(storyId) { mutableStateOf("") }
     var editingReply by remember { mutableStateOf(false) }
     var insights by rememberSaveable(storyId) { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val storyText = "@" + state.profile.username + " · " + story.caption.ifBlank { story.overlay.text.ifBlank { formatDate(story.createdAt) } }
+    var mentioning by remember { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
     var moreOptions by remember { mutableStateOf(false) }
     var progress by rememberSaveable(storyId) { mutableFloatStateOf(state.session.storyProgress) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var foreground by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     val current = state.session.openStoryId == storyId
-    val paused = held || sharing || drag != 0f || insights || moreOptions || editingReply || !foreground || !current
+    val paused = held || mentioning || sending || sharing || drag != 0f || insights || moreOptions || editingReply || !foreground || !current
     val threshold = with(LocalDensity.current) { 85.dp.toPx() }
     val scale by animateFloatAsState(
         if (drag > 0) (1f - drag / (threshold * 8)).coerceIn(.86f, 1f) else 1f,
@@ -140,7 +156,11 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
         onDispose { lifecycle.removeObserver(observer) }
     }
     BackHandler(enabled = current) {
-        if (editingReply) editingReply = false else onAction(Action.OpenStory(null))
+        when {
+            mentioning -> mentioning = false
+            editingReply -> editingReply = false
+            else -> onAction(Action.OpenStory(null))
+        }
     }
     LaunchedEffect(storyId, paused) {
         if (paused) {
@@ -156,22 +176,22 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
         }
         next(1)
     }
-    InstaTheme(true) {
+    StoryTheme {
         Column(
-            Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().imePadding().testTag("storyViewer")
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).safeDrawingPadding().imePadding().padding(top = 12.dp).testTag("storyViewer")
         ) {
             Box(
                 Modifier.weight(1f).fillMaxWidth()
                     .graphicsLayer { scaleX = scale; scaleY = scale; translationY = drag.coerceAtLeast(0f) * .25f }
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(7.dp))
             ) {
                 key(story.id) {
-                val enter = remember { androidx.compose.animation.core.Animatable(.96f) }
-                LaunchedEffect(Unit) { enter.animateTo(1f, Motion.tab()) }
-                MediaContent(story.media, Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = enter.value; scaleY = enter.value
-                }, playVideo = current, paused = paused, controls = false)
-            }
+                    val enter = remember { androidx.compose.animation.core.Animatable(.96f) }
+                    LaunchedEffect(Unit) { enter.animateTo(1f, Motion.tab()) }
+                    MediaContent(story.media, Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = enter.value; scaleY = enter.value
+                    }, playVideo = current, paused = paused, controls = false)
+                }
                 StoryDecoration(story.overlay, Modifier.fillMaxSize())
                 Box(
                     Modifier.fillMaxSize().background(
@@ -200,30 +220,25 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
                         drag = 0f
                     }, onVerticalDrag = { change, amount -> change.consume(); drag += amount })
                 })
-                Column(Modifier.fillMaxSize().padding(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp)) {
+                Column(Modifier.fillMaxSize().padding(start = 6.dp, end = 6.dp, top = 8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth()) {
                         sequence.forEachIndexed { i, _ ->
-                            LinearProgressIndicator(
-                                progress = {
-                                    when {
-                                        i < index -> 1f; i == index -> progress; else -> 0f
-                                    }
-                                },
-                                modifier = Modifier.weight(1f).height(2.dp).clip(RoundedCornerShape(2.dp)),
-                                color = Color.White,
-                                trackColor = Color.White.copy(alpha = .35f)
-                            )
+                            Canvas(Modifier.weight(1f).height(1.6.dp).clip(CircleShape)) {
+                                drawRect(Color.White.copy(.55f))
+                                val amount = when { i < index -> 1f; i == index -> progress; else -> 0f }
+                                drawRect(Color.White, size = size.copy(width = size.width * amount))
+                            }
                         }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(Modifier.size(34.dp)) {
+                        Box(Modifier.size(44.dp).clickable(onClickLabel = "Add story") { addStory(state, dispatch) }.padding(6.dp)) {
                             AvatarFromProfile(state.profile, Modifier.size(34.dp))
                             Box(
                                 modifier = Modifier
-                                    .size(13.dp)
+                                    .size(17.dp)
                                     .align(Alignment.BottomEnd)
                                     .background(Color.Black, CircleShape)
                                     .border(1.dp, Color.Black, CircleShape),
@@ -233,7 +248,7 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
                                     Icons.Default.Add,
                                     contentDescription = null,
                                     tint = Color.White,
-                                    modifier = Modifier.size(10.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
                             }
                         }
@@ -241,14 +256,14 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
                         Text(
                             state.profile.username,
                             color = Color.White,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             formatStoryTime(story.createdAt),
                             color = Color.White.copy(alpha = .65f),
-                            style = MaterialTheme.typography.labelSmall
+                            fontSize = 14.sp
                         )
                         Spacer(Modifier.weight(1f))
                         if (story.overlay.closeFriends) Icon(
@@ -267,10 +282,27 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
                         modifier = Modifier.padding(12.dp),
                         fontWeight = FontWeight.SemiBold
                     )
+                    if (story.mentions.isNotEmpty()) Text(story.mentions.joinToString("  ") { "@$it" },
+                        Modifier.padding(horizontal = 10.dp).background(Scrim, RoundedCornerShape(6.dp)).padding(6.dp),
+                        color = Color.White, fontWeight = FontWeight.Bold)
+                    if (!editingReply && !mentioning) Text("Say something...", Modifier.fillMaxWidth().clickable { editingReply = true }
+                        .padding(horizontal = 10.dp, vertical = 15.dp), color = Color.White.copy(.75f),
+                        fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
+                if (!paused) StoryHeart(story.id, story.insights.likes)
             }
 
-            if (editingReply) {
+            if (mentioning) {
+                var username by remember { mutableStateOf("") }
+                Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { mentioning = false }) { Icon(Icons.Default.Close, "Cancel mention") }
+                    OutlinedTextField(username, { username = it.removePrefix("@").take(30) }, Modifier.weight(1f),
+                        label = { Text("Username") }, prefix = { Text("@") }, singleLine = true)
+                    TextButton(enabled = username.matches(Regex("[A-Za-z0-9_.]{1,30}")), onClick = {
+                        dispatch(Action.Mention(story.id, username)); mentioning = false
+                    }) { Text("Add mention") }
+                }
+            } else if (editingReply) {
                 val focus = remember { FocusRequester() }
                 LaunchedEffect(focus) { focus.requestFocus() }
                 Row(
@@ -309,68 +341,47 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
                         Icon(PlaneOutline, "Send story reply", tint = Color.White)
                     }
                 }
-            } else {
-                Text(
-                    text = "Say something...",
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 14.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { editingReply = true }
-                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StoryActionItem(
-                    label = "Activity",
-                    icon = {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF1E1E1E))
-                                .border(1.2.dp, Color.White.copy(alpha = 0.45f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AvatarFromProfile(state.profile, Modifier.size(22.dp))
+            } else BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val width = maxWidth
+                Row(Modifier.horizontalScroll(rememberScrollState()).widthIn(min = width)
+                    .padding(horizontal = 10.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StoryActionItem("Activity", {
+                        val latest = story.viewers.firstOrNull()?.person
+                        if (latest == null) Icon(PeopleOutline, null) else Avatar(latest, Modifier.size(26.dp))
+                    }, { insights = true }, Modifier.semantics { contentDescription = "Story insights" })
+                    Spacer(Modifier.weight(1f))
+                    StoryActionItem("Share on...", { Icon(Icons.Outlined.Share, null) }, {
+                        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_TEXT, storyText)
                         }
-                    },
-                    onClick = { insights = true },
-                    modifier = Modifier.semantics { contentDescription = "Story insights" }
-                )
-
-                Spacer(Modifier.weight(1f))
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StoryActionItem(label = "Send", icon = {
-                        Icon(PlaneOutline, null, tint = Color.White)
-                    }, onClick = { sharing = true })
-                    StoryActionItem(
-                        label = "More",
-                        icon = {
-                            Icon(
-                                Icons.Default.MoreVert,
-                                contentDescription = "More",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        },
-                        onClick = { moreOptions = true }
-                    )
+                        context.startActivity(android.content.Intent.createChooser(intent, "Share story text"))
+                    })
+                    StoryActionItem("Send", { Icon(PlaneOutline, null) }, { sending = true })
+                    StoryActionItem("Mention", { Icon(Icons.Outlined.AlternateEmail, null) }, { mentioning = true })
+                    StoryActionItem("More", { Icon(Icons.Default.MoreVert, null) }, { moreOptions = true })
                 }
             }
         }
-        if (sharing) ShareText("Share story", "@" + state.profile.username + " · " +
-            story.caption.ifBlank { formatDate(story.createdAt) }) { sharing = false }
+        if (sharing) ShareText("Share story", storyText) { sharing = false }
+        if (sending) ModalBottomSheet(onDismissRequest = { sending = false }) {
+            Text("Send story text", Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
+            val people = (state.community.friends + story.viewers.map { it.person } +
+                com.instagrum.local.simulation.creators).distinctBy { it.id }
+            LazyColumn {
+                items(people, key = { it.id }) { peer ->
+                    Row(Modifier.fillMaxWidth().clickable {
+                        dispatch(Action.Message(peer, storyText))
+                        sending = false
+                    }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(peer, Modifier.size(36.dp))
+                        Text(peer.username, Modifier.weight(1f).padding(start = 12.dp))
+                        Icon(PlaneOutline, "Send to " + peer.username)
+                    }
+                }
+            }
+        }
         if (insights) StoryInsightsPanel(state, story.id, onAction) { insights = false }
         if (moreOptions) {
             ModalBottomSheet(
@@ -423,6 +434,55 @@ fun StoryViewer(state: AppState, storyId: String, onAction: (Action) -> Unit) {
 }
 
 @Composable
+private fun StoryStrip(stories: List<Story>, selectedId: String, select: (String) -> Unit,
+    close: () -> Unit, add: () -> Unit, analytics: () -> Unit) {
+    val index = stories.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
+    val scroll = rememberLazyListState(index)
+    LaunchedEffect(index) { scroll.animateScrollToItem(index) }
+    Column(Modifier.background(Color(0xFF1B1B1B))) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            IconButton(onClick = analytics) { Icon(Icons.Outlined.BarChart, "Insights tab") }
+            IconButton(onClick = close) { Icon(Icons.Default.Close, "Close insights", Modifier.size(28.dp)) }
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val width = if (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 540) 50.dp else 80.dp
+            LazyRow(state = scroll, contentPadding = PaddingValues(horizontal = (maxWidth - width) / 2),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                items(stories, key = { it.id }) { item ->
+                    val w = if (item.id == selectedId) width else width * .7f
+                    Box(Modifier.width(w).aspectRatio(9f / 16f).clip(RoundedCornerShape(8.dp))
+                        .clickable { select(item.id) }) {
+                        MediaContent(item.media, Modifier.fillMaxSize())
+                        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(
+                            Brush.verticalGradient(listOf(Color.Transparent, Scrim))).padding(vertical = 5.dp),
+                            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            Icon(PeopleOutline, null, Modifier.size(13.dp))
+                            Text(" " + formatCount(item.views), fontSize = 13.sp, maxLines = 1)
+                        }
+                    }
+                }
+                item {
+                    Box(Modifier.width(width * .7f).aspectRatio(9f / 16f).clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black).clickable(onClick = add), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.PhotoCamera, "Add story")
+                    }
+                }
+            }
+        }
+        val surface = MaterialTheme.colorScheme.surface
+        val border = MaterialTheme.colorScheme.outlineVariant
+        Canvas(Modifier.fillMaxWidth().height(22.dp)) {
+            val path = Path().apply {
+                moveTo(0f, size.height); lineTo(center.x - 12.dp.toPx(), size.height)
+                lineTo(center.x, center.y); lineTo(center.x + 12.dp.toPx(), size.height); lineTo(size.width, size.height)
+            }
+            drawPath(path, surface)
+            drawPath(path, border, style = Stroke(1.dp.toPx()))
+        }
+    }
+}
+
+@Composable
 fun StoryInsightsPanel(state: AppState, initialId: String, onAction: (Action) -> Unit, onDismiss: () -> Unit) {
     var selectedId by rememberSaveable { mutableStateOf(initialId) }
     var highlightEditor by remember { mutableStateOf(false) }
@@ -436,195 +496,33 @@ fun StoryInsightsPanel(state: AppState, initialId: String, onAction: (Action) ->
         state.stories.filter { it.expiresAt > System.currentTimeMillis() || it.id == selectedId }.ifEmpty { listOf(story) }
     }
 
-    Dialog(
-        onDismissRequest = {
-            onAction(Action.OpenStory(selectedId))
-            onDismiss()
-        },
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-        InstaTheme(true) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF101010))
-                    .safeDrawingPadding()
-                    .testTag("storyInsights")
-            ) {
-
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Outlined.PhotoCamera,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(26.dp)
-                    )
-                    Spacer(Modifier.weight(1f))
-                    IconButton(
-                        onClick = {
-                            onAction(Action.OpenStory(selectedId))
-                            onDismiss()
-                        },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Close insights",
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-
-                // Stories preview carousel with all active cards & adjacent camera card
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    items(allStories, key = { it.id }) { item ->
-                        val isSelected = item.id == selectedId
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable { selectedId = item.id }
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(78.dp, 132.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFF181818))
-                                    .border(
-                                        if (isSelected) 1.5.dp else 0.dp,
-                                        if (isSelected) Color.White.copy(alpha = 0.5f) else Color.Transparent,
-                                        RoundedCornerShape(8.dp)
-                                    )
-                            ) {
-                                MediaContent(item.media, Modifier.fillMaxSize())
-                                Row(
-                                    Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .fillMaxWidth()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))
-                                            )
-                                        )
-                                        .padding(bottom = 6.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.Group,
-                                        null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    val itemViews = item.views
-                                    Text(
-                                        formatCount(itemViews),
-                                        color = Color.White,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-
-                            // Inverted triangle caret under the active card
-                            if (isSelected) {
-                                Box(
-                                    Modifier.padding(top = 4.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    DownwardCaret(
-                                        Modifier.size(12.dp, 7.dp),
-                                        color = Color(0xFF282828)
-                                    )
-                                }
-                            } else {
-                                Spacer(Modifier.height(11.dp))
-                            }
-                        }
-                    }
-
-                    item {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable {
-                                onAction(Action.OpenStory(selectedId))
-                                onDismiss()
-                                onAction(Action.Navigate("create"))
-                            }
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(54.dp, 96.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.Black)
-                                    .border(1.dp, Color(0xFF262626), RoundedCornerShape(8.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Outlined.PhotoCamera,
-                                    contentDescription = "Add story",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                            Spacer(Modifier.height(11.dp))
-                        }
-                    }
-                }
-
-                // Divider line with Viewers count on left, and Highlight / Delete on right
-                HorizontalDivider(color = Color(0xFF282828), thickness = 0.8.dp)
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+    fun close() {
+        if (initialId != selectedId && state.session.openStoryId == initialId)
+            onAction(Action.OpenStory(selectedId, highlight = state.session.storyHighlight))
+        onDismiss()
+    }
+    Dialog(onDismissRequest = ::close,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        StoryTheme {
+            Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)
+                .safeDrawingPadding().testTag("storyInsights")) {
+                StoryStrip(allStories, selectedId, { selectedId = it }, ::close,
+                    { onDismiss(); addStory(state, onAction) }, { analytics = !analytics })
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { analytics = false }) {
-                        Text("Viewers", color = if (!analytics) Color.White else Color.LightGray)
-                    }
-                    IconButton(onClick = { analytics = true }) {
-                        Icon(Icons.Default.BarChart, "Insights tab",
-                            tint = if (analytics) MaterialTheme.colorScheme.primary else Color.White)
+                        Icon(PeopleOutline, null, Modifier.size(18.dp), tint = Color.White)
+                        Text("  " + formatCount(story.views), color = Color.White)
+                        Text("Viewers", Modifier.padding(start = 6.dp), color = Color.White)
                     }
                     Spacer(Modifier.weight(1f))
-
-                    IconButton(
-                        onClick = { highlightEditor = true },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.Stars,
-                            "Add to highlight",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
+                    IconButton(onClick = { highlightEditor = true }) {
+                        Icon(Icons.Outlined.Stars, "Add to highlight", tint = Color.White)
                     }
-                    Spacer(Modifier.width(4.dp))
-                    IconButton(
-                        onClick = { deleting = true },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.DeleteOutline,
-                            "Delete story",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
+                    IconButton(onClick = { deleting = true }) {
+                        Icon(Icons.Outlined.DeleteOutline, "Delete story", tint = Color.White)
                     }
                 }
-                HorizontalDivider(color = Color(0xFF282828), thickness = 0.8.dp)
-
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = .5.dp)
                 if (analytics) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp)) {
                     InsightSection("Story insights", story.views, "Views")
                     HorizontalDivider()
@@ -640,8 +538,9 @@ fun StoryInsightsPanel(state: AppState, initialId: String, onAction: (Action) ->
                     InsightLine("Follows", story.insights.follows)
                 } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp)) {
                     item {
-                        Text(if (displayedViewers.isEmpty()) "No viewer details yet" else "Recent viewers",
-                            style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
+                        Text("Who viewed your story", style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 8.dp))
+                        if (displayedViewers.isEmpty()) Text("No viewer details yet", Modifier.padding(16.dp))
                     }
                     items(displayedViewers, key = { it.person.id }) { visit ->
                         Row(
@@ -651,27 +550,18 @@ fun StoryInsightsPanel(state: AppState, initialId: String, onAction: (Action) ->
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF1F1F1F)),
-                                contentAlignment = Alignment.Center
-                            ) {
+                            Box(Modifier.size(46.dp)) {
                                 Avatar(visit.person, Modifier.size(44.dp))
+                                if (visit.reaction.isNotBlank()) Icon(Icons.Default.Favorite, "Liked story",
+                                    Modifier.align(Alignment.BottomEnd).size(20.dp)
+                                        .background(Color(0xFFFF0069), CircleShape)
+                                        .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape).padding(4.dp),
+                                    tint = Color.White)
                             }
-                            Spacer(Modifier.width(14.dp))
-                            Text(
-                                visit.person.username,
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(Modifier.weight(1f))
-                            IconButton(
-                                onClick = { person = visit.person },
-                                modifier = Modifier.size(32.dp)
-                            ) {
+                            Text(visit.person.username, Modifier.weight(1f).padding(horizontal = 14.dp),
+                                fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            IconButton(onClick = { person = visit.person }) {
                                 Icon(
                                     Icons.Default.MoreVert,
                                     "Viewer profile",

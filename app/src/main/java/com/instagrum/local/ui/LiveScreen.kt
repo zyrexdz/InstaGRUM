@@ -40,7 +40,7 @@ import com.instagrum.local.model.*
 
 import kotlin.math.sin
 
-private enum class Panel { Viewers, Options, End, Share, Comment }
+private enum class Panel { Ai, Viewers, Options, End, Share, Comment }
 private val LivePink = Color(0xFFFF0069)
 private val shade = Brush.verticalGradient(
     0f to Color.Black.copy(.58f), .22f to Color.Transparent, .48f to Color.Transparent,
@@ -57,7 +57,7 @@ fun LiveScreen(state: AppState, onAction: (Action) -> Unit, frontLens: MutableSt
     key(live.id) {
         InstaTheme(true) {
             CompositionLocalProvider(LocalContentColor provides Color.White) {
-                Broadcast(state.profile, live, state.settings.paused, frontLens, onAction)
+                Broadcast(state.profile, live, state.settings.paused || state.settings.frozen, frontLens, onAction)
             }
         }
     }
@@ -79,6 +79,10 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
     var moderator by remember { mutableStateOf<FakePerson?>(null) }
     var poll by rememberSaveable { mutableStateOf("") }
     var notice by remember { mutableStateOf("") }
+    val ai = remember { AiControls() }
+    if (!muted && !paused && panel != Panel.End && live.endedAt == null) {
+        Listen(ai, live, silenced, dispatch)
+    }
     val arrival = live.audience.lastOrNull()
     LaunchedEffect(arrival?.person?.id) {
         notice = ""
@@ -115,6 +119,16 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
             translationY = (1f - entrance.value) * 10.dp.toPx()
         }) {
             HostBar(profile, live.viewers, open)
+            if (ai.active != null || ai.error.isNotBlank()) {
+                val status = when {
+                    ai.error.isNotBlank() -> "AI off · " + ai.error
+                    muted || paused || !ai.listening -> "AI paused"
+                    live.viewers == 0 -> "AI listening · Waiting for viewers"
+                    else -> "AI listening · English"
+                }
+                Text(status, Modifier.padding(start = 12.dp).background(Scrim, RoundedCornerShape(12.dp))
+                    .clickable { open(Panel.Ai) }.padding(horizontal = 10.dp, vertical = 5.dp), fontSize = 12.sp)
+            }
             guest?.takeIf { fan -> live.audience.any { it.person.id == fan.id } }?.let { fan ->
                 Row(Modifier.fillMaxWidth().background(Scrim).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Avatar(fan, Modifier.size(54.dp))
@@ -145,6 +159,7 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
                             }
                         }
                     }
+                    Tool(Icons.Outlined.AutoAwesome, "AI audience", ai.active != null) { open(Panel.Ai) }
                     Tool(Icons.Outlined.BarChart, "Live insights") { open(Panel.Options) }
                 }
                 if (!short) ReactionTrail(live.likes, Modifier.align(Alignment.BottomEnd).padding(end = 8.dp))
@@ -182,6 +197,7 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
         }
     }
     when (panel) {
+        Panel.Ai -> LiveAiPanel(ai) { open(null) }
         Panel.End -> EndLive({ open(null) }) { dispatch(Action.StopLive) }
         Panel.Share -> ShareText("Share live title", "@" + profile.username + " · " + live.config.title) { open(null) }
         Panel.Comment, Panel.Viewers, Panel.Options -> ModalBottomSheet(onDismissRequest = { open(null) },
@@ -212,6 +228,7 @@ private fun Broadcast(profile: Profile, live: LiveSession, paused: Boolean, fron
                         Stat("Follows", live.newFollowers)
                     }
                     HorizontalDivider()
+                    Option("AI audience", Icons.Outlined.AutoAwesome) { open(Panel.Ai) }
                     Option(if (hideChat) "Show comments" else "Hide comments", Icons.Outlined.ChatBubbleOutline) {
                         hideChat = !hideChat; open(null)
                     }
